@@ -53,6 +53,19 @@ Locks your Wayland session.
 	Fade in the lock screen using a screenshot of the previous desktop.
 	This is disabled when *--ready-fd* is set.
 
+*--grace* <seconds>
+	Only require a password after some grace period.
+
+	Note: Together with *--indicator*, the indicator is always shown.
+	Together with *--indicator-idle-visible*, the indicator is only shown
+	after the grace period.
+
+*--grace-no-mouse*
+	With *--grace*, don't unlock in response to a mouse event.
+
+*--grace-no-touch*
+	With *--grace*, don't unlock in response to a touch event.
+
 *-h, --help*
 	Show help message and quit.
 

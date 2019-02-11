@@ -211,6 +211,7 @@ static bool render_frame(struct swaylock_surface *surface) {
 	const char *layout_text = NULL;
 
 	bool draw_indicator = state->args.indicator || (state->args.show_indicator &&
+		state->auth_state != AUTH_STATE_GRACE &&
 		(state->auth_state != AUTH_STATE_IDLE ||
 			state->input_state != INPUT_STATE_IDLE ||
 			state->args.indicator_idle_visible));

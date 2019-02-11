@@ -1050,6 +1050,9 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		LO_TIMESTR,
 		LO_DATESTR,
 		LO_FADE_IN,
+		LO_GRACE,
+		LO_GRACE_NO_MOUSE,
+		LO_GRACE_NO_TOUCH,
 	};
 
 	static struct option long_options[] = {
@@ -1119,6 +1122,9 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"timestr", required_argument, NULL, LO_TIMESTR},
 		{"datestr", required_argument, NULL, LO_DATESTR},
 		{"fade-in", required_argument, NULL, LO_FADE_IN},
+		{"grace", required_argument, NULL, LO_GRACE},
+		{"grace-no-mouse", no_argument, NULL, LO_GRACE_NO_MOUSE},
+		{"grace-no-touch", no_argument, NULL, LO_GRACE_NO_TOUCH},
 		{0, 0, 0, 0}
 	};
 
@@ -1141,6 +1147,12 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			"File descriptor to send readiness notifications to.\n"
 		"  --fade-in <seconds>              "
 			"Make the lock screen fade in instead of just popping in.\n"
+		"  --grace <seconds>                "
+			"Password grace period. Don't require the password for the first N seconds.\n"
+		"  --grace-no-mouse                 "
+			"During the grace period, don't unlock on a mouse event.\n"
+		"  --grace-no-touch                 "
+			"During the grace period, don't unlock on a touch event.\n"
 		"  -h, --help                       "
 			"Show help message and quit.\n"
 		"  -i, --image [[<output>]:]<path>  "
@@ -1640,6 +1652,21 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 				state->args.fade_in = parse_seconds(optarg);
 			}
 			break;
+		case LO_GRACE:
+			if (state) {
+				state->args.password_grace_period = parse_seconds(optarg);
+			}
+			break;
+		case LO_GRACE_NO_MOUSE:
+			if (state) {
+				state->args.password_grace_no_mouse = true;
+			}
+			break;
+		case LO_GRACE_NO_TOUCH:
+			if (state) {
+				state->args.password_grace_no_touch = true;
+			}
+			break;
 		default:
 			fprintf(stderr, "%s", usage);
 			return 1;
@@ -1730,6 +1757,14 @@ static struct swaylock_state state;
 static void display_in(int fd, short mask, void *data) {
 	if (wl_display_dispatch(state.display) == -1) {
 		state.run_display = false;
+	}
+}
+
+static void end_grace_period(void *data) {
+	struct swaylock_state *state = data;
+	if (state->auth_state == AUTH_STATE_GRACE) {
+		state->auth_state = AUTH_STATE_IDLE;
+		damage_state(state);
 	}
 }
 
@@ -1824,6 +1859,7 @@ int main(int argc, char **argv) {
 		.clock = false,
 		.timestr = strdup("%T"),
 		.datestr = strdup("%a, %x"),
+		.password_grace_period = 0,
 
 	};
 	wl_list_init(&state.images);
@@ -2029,12 +2065,18 @@ int main(int argc, char **argv) {
 		loop_add_timer(state.eventloop, 1000, timer_render, &state);
 	}
 
+	if (state.args.password_grace_period > 0 &&
+			loop_add_timer(state.eventloop, state.args.password_grace_period,
+				end_grace_period, &state)) {
+		state.auth_state = AUTH_STATE_GRACE;
+	}
+
 	if (daemonfd >= 0 && (!fading || !loop_add_timer(state.eventloop,
 			state.args.fade_in + 500, daemonize_done, &daemonfd))) {
 		daemonize_done(&daemonfd);
 	}
 
-	// Start the animation and redraw the indicator.
+	// Update the indicator after entering the grace period.
 	damage_state(&state);
 
 	state.run_display = true;

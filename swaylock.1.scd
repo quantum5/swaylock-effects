@@ -65,6 +65,9 @@ Locks your Wayland session.
 	a background color. If the path potentially contains a ':', prefix it with another
 	':' to prevent interpreting part of it as <output>.
 
+*-S, --screenshots*
+	Display a screenshot.
+
 *-k, --show-keyboard-layout*
 	Display the current xkb layout while typing.
 

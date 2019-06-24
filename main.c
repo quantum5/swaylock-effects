@@ -27,6 +27,7 @@
 #include "pool-buffer.h"
 #include "seat.h"
 #include "swaylock.h"
+#include "wlr-screencopy-unstable-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 
 static uint32_t parse_color(const char *color) {
@@ -127,11 +128,35 @@ static void destroy_image(struct swaylock_image *image) {
 	free(image);
 }
 
+static void destroy_screencopy_buffer(struct swaylock_surface *surface) {
+	if (surface->screencopy_frame != NULL) {
+		zwlr_screencopy_frame_v1_destroy(surface->screencopy_frame);
+		surface->screencopy_frame = NULL;
+	}
+	if (surface->screencopy.buffer != NULL) {
+		wl_buffer_destroy(surface->screencopy.buffer);
+		surface->screencopy.buffer = NULL;
+	}
+	if (surface->screencopy.data != NULL) {
+		munmap(surface->screencopy.data,
+				surface->screencopy.stride * surface->screencopy.height);
+		surface->screencopy.data = NULL;
+	}
+}
+
+static void fail_screencopy(struct swaylock_surface *surface, const char *message) {
+	swaylock_log(LOG_ERROR, "%s", message);
+	destroy_screencopy_buffer(surface);
+	destroy_image(surface->screencopy.image);
+	surface->screencopy.image = NULL;
+}
+
 static void destroy_surface(struct swaylock_surface *surface) {
 	if (surface->frame != NULL) {
 		wl_callback_destroy(surface->frame);
 	}
 	wl_list_remove(&surface->link);
+	destroy_screencopy_buffer(surface);
 	if (surface->ext_session_lock_surface_v1 != NULL) {
 		ext_session_lock_surface_v1_destroy(surface->ext_session_lock_surface_v1);
 	}
@@ -144,6 +169,7 @@ static void destroy_surface(struct swaylock_surface *surface) {
 	if (surface->surface != NULL) {
 		wl_surface_destroy(surface->surface);
 	}
+	destroy_image(surface->screencopy.image);
 	destroy_buffer(&surface->indicator_buffers[0]);
 	destroy_buffer(&surface->indicator_buffers[1]);
 	wl_output_release(surface->output);
@@ -274,6 +300,7 @@ static void handle_wl_output_geometry(void *data, struct wl_output *wl_output,
 		int32_t transform) {
 	struct swaylock_surface *surface = data;
 	surface->subpixel = subpixel;
+	surface->transform = transform;
 	if (surface->state->run_display) {
 		surface->dirty = true;
 		render(surface);
@@ -292,6 +319,224 @@ static void handle_wl_output_scale(void *data, struct wl_output *output,
 	if (surface->state->run_display) {
 		surface->dirty = true;
 		render(surface);
+	}
+}
+
+static struct wl_buffer *create_shm_buffer(struct wl_shm *shm, enum wl_shm_format fmt,
+		int width, int height, int stride, void **data_out) {
+	if (width <= 0 || height <= 0 || stride <= 0 || stride > INT_MAX / height) {
+		return NULL;
+	}
+	int size = stride * height;
+
+	const char shm_name[] = "/swaylock-shm";
+	int fd = shm_open(shm_name, O_RDWR | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
+	if (fd < 0) {
+		fprintf(stderr, "shm_open failed\n");
+		return NULL;
+	}
+	shm_unlink(shm_name);
+
+	int ret;
+	while ((ret = ftruncate(fd, size)) == -1 && errno == EINTR) {
+		// No-op
+	}
+	if (ret < 0) {
+		close(fd);
+		fprintf(stderr, "ftruncate failed\n");
+		return NULL;
+	}
+
+	void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (data == MAP_FAILED) {
+		fprintf(stderr, "mmap failed: %m\n");
+		close(fd);
+		return NULL;
+	}
+
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+	close(fd);
+	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height,
+		stride, fmt);
+	wl_shm_pool_destroy(pool);
+
+	*data_out = data;
+	return buffer;
+}
+
+static void handle_screencopy_frame_buffer(void *data,
+		struct zwlr_screencopy_frame_v1 *frame, uint32_t format, uint32_t width,
+		uint32_t height, uint32_t stride) {
+	struct swaylock_surface *surface = data;
+
+	struct swaylock_image *image = calloc(1, sizeof(struct swaylock_image));
+	if (image == NULL) {
+		fail_screencopy(surface, "Failed to allocate screenshot image");
+		return;
+	}
+	wl_list_init(&image->link);
+	image->path = NULL;
+	if (surface->output_name != NULL) {
+		image->output_name = strdup(surface->output_name);
+		if (image->output_name == NULL) {
+			destroy_image(image);
+			fail_screencopy(surface, "Failed to allocate screenshot output name");
+			return;
+		}
+	}
+
+	void *bufdata;
+	struct wl_buffer *buf = create_shm_buffer(surface->state->shm, format, width, height, stride, &bufdata);
+	if (buf == NULL) {
+		destroy_image(image);
+		fail_screencopy(surface, "Failed to allocate screenshot buffer");
+		return;
+	}
+
+	surface->screencopy.format = format;
+	surface->screencopy.width = width;
+	surface->screencopy.height = height;
+	surface->screencopy.stride = stride;
+	surface->screencopy.image = image;
+	surface->screencopy.data = bufdata;
+	surface->screencopy.buffer = buf;
+
+	zwlr_screencopy_frame_v1_copy(frame, buf);
+}
+
+static void handle_screencopy_frame_flags(void *data,
+		struct zwlr_screencopy_frame_v1 *frame, uint32_t flags) {
+	struct swaylock_surface *surface = data;
+
+	// The transform affecting a screenshot consists of three parts:
+	// Whether it's flipped vertically, whether it's flipped horizontally,
+	// and the four rotation options (0, 90, 180, 270).
+	// Any of the combinations of vertical flips, horizontal flips and rotation,
+	// can be expressed in terms of only horizontal flips and rotation
+	// (which is what the enum wl_output_transform encodes).
+	// Therefore, instead of inverting the Y axis or keeping around the
+	// "was it vertically flipped?" bit, we just map our state space onto the
+	// state space encoded by wl_output_transform and let load_background_from_buffer
+	// handle the rest.
+	if (flags & ZWLR_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT) {
+		switch (surface->transform) {
+		case WL_OUTPUT_TRANSFORM_NORMAL:
+			surface->screencopy.transform = WL_OUTPUT_TRANSFORM_FLIPPED_180;
+			break;
+		case WL_OUTPUT_TRANSFORM_90:
+			surface->screencopy.transform = WL_OUTPUT_TRANSFORM_FLIPPED_90;
+			break;
+		case WL_OUTPUT_TRANSFORM_180:
+			surface->screencopy.transform = WL_OUTPUT_TRANSFORM_FLIPPED;
+			break;
+		case WL_OUTPUT_TRANSFORM_270:
+			surface->screencopy.transform = WL_OUTPUT_TRANSFORM_FLIPPED_270;
+			break;
+		case WL_OUTPUT_TRANSFORM_FLIPPED:
+			surface->screencopy.transform = WL_OUTPUT_TRANSFORM_180;
+			break;
+		case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+			surface->screencopy.transform = WL_OUTPUT_TRANSFORM_90;
+			break;
+		case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+			surface->screencopy.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+			break;
+		case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+			surface->screencopy.transform = WL_OUTPUT_TRANSFORM_270;
+			break;
+		}
+	} else {
+		surface->screencopy.transform = surface->transform;
+	}
+}
+
+static void handle_screencopy_frame_ready(void *data,
+		struct zwlr_screencopy_frame_v1 *frame, uint32_t tv_sec_hi,
+		uint32_t tv_sec_lo, uint32_t tv_nsec) {
+	struct swaylock_surface *surface = data;
+	struct swaylock_state *state = surface->state;
+
+	cairo_surface_t *image = load_background_from_buffer(
+			surface->screencopy.data,
+			surface->screencopy.format,
+			surface->screencopy.width,
+			surface->screencopy.height,
+			surface->screencopy.stride,
+			surface->screencopy.transform);
+	destroy_screencopy_buffer(surface);
+	if (image == NULL) {
+		swaylock_log(LOG_ERROR, "Failed to create image from screenshot");
+	}
+	if (image && state->args.screenshots) {
+		surface->screencopy.image->cairo_surface = image;
+		wl_list_insert(&state->images, &surface->screencopy.image->link);
+	} else {
+		destroy_image(surface->screencopy.image);
+		surface->screencopy.image = NULL;
+	}
+}
+
+static void handle_screencopy_frame_failed(void *data,
+		struct zwlr_screencopy_frame_v1 *frame) {
+	struct swaylock_surface *surface = data;
+	fail_screencopy(surface, "Screencopy failed");
+}
+
+static const struct zwlr_screencopy_frame_v1_listener screencopy_frame_listener = {
+	.buffer = handle_screencopy_frame_buffer,
+	.flags = handle_screencopy_frame_flags,
+	.ready = handle_screencopy_frame_ready,
+	.failed = handle_screencopy_frame_failed,
+};
+
+static bool wait_for_screencopy(struct swaylock_state *state) {
+	struct timespec start, now;
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	struct pollfd pfd = { .fd = wl_display_get_fd(state->display), .events = POLLIN };
+
+	for (;;) {
+		if (wl_display_dispatch_pending(state->display) < 0) {
+			return false;
+		}
+		bool pending = false;
+		struct swaylock_surface *surface;
+		wl_list_for_each(surface, &state->surfaces, link) {
+			pending |= surface->screencopy_frame != NULL;
+		}
+		if (!pending) {
+			return true;
+		}
+
+		pfd.events = POLLIN;
+		if (wl_display_flush(state->display) < 0) {
+			if (errno != EAGAIN) {
+				return false;
+			}
+			pfd.events |= POLLOUT;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		int elapsed = (now.tv_sec - start.tv_sec) * 1000 +
+			(now.tv_nsec - start.tv_nsec) / 1000000;
+		if (elapsed >= 1000) {
+			wl_list_for_each(surface, &state->surfaces, link) {
+				if (surface->screencopy_frame) {
+					fail_screencopy(surface, "Timed out waiting for screencopy");
+				}
+			}
+			return true;
+		}
+		if (poll(&pfd, 1, 1000 - elapsed) < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			return false;
+		}
+		if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+			return false;
+		}
+		if ((pfd.revents & POLLIN) && wl_display_dispatch(state->display) < 0) {
+			return false;
+		}
 	}
 }
 
@@ -372,6 +617,9 @@ static void handle_global(void *data, struct wl_registry *registry,
 		wl_output_add_listener(surface->output, &_wl_output_listener, surface);
 		wl_list_insert(&state->surfaces, &surface->link);
 
+	} else if (strcmp(interface, zwlr_screencopy_manager_v1_interface.name) == 0) {
+		state->screencopy_manager = wl_registry_bind(registry, name,
+				&zwlr_screencopy_manager_v1_interface, 1);
 	} else if (strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0) {
 		state->ext_session_lock_manager_v1 = wl_registry_bind(registry, name,
 				&ext_session_lock_manager_v1_interface, 1);
@@ -620,6 +868,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"ready-fd", required_argument, NULL, 'R'},
 		{"help", no_argument, NULL, 'h'},
 		{"image", required_argument, NULL, 'i'},
+		{"screenshots", no_argument, NULL, 'S'},
 		{"disable-caps-lock-text", no_argument, NULL, 'L'},
 		{"indicator-caps-lock", no_argument, NULL, 'l'},
 		{"line-uses-inside", no_argument, NULL, 'n'},
@@ -690,6 +939,8 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			"Show help message and quit.\n"
 		"  -i, --image [[<output>]:]<path>  "
 			"Display the given image, optionally only on the given output.\n"
+		"  -S, --screenshots                "
+			"Use a screenshots as the background image.\n"
 		"  -k, --show-keyboard-layout       "
 			"Display the current xkb layout while typing.\n"
 		"  -K, --hide-keyboard-layout       "
@@ -795,7 +1046,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 	optind = 1;
 	while (1) {
 		int opt_idx = 0;
-		c = getopt_long(argc, argv, "c:deFfhi:kKLlnrs:tuvC:R:", long_options,
+		c = getopt_long(argc, argv, "c:deFfhi:SkKLlnrs:tuvC:R:", long_options,
 				&opt_idx);
 		if (c == -1) {
 			break;
@@ -837,6 +1088,11 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		case 'i':
 			if (state) {
 				load_image(optarg, state);
+			}
+			break;
+		case 'S':
+			if (state) {
+				state->args.screenshots = true;
 			}
 			break;
 		case 'k':
@@ -1239,6 +1495,7 @@ int main(int argc, char **argv) {
 		.indicator_idle_visible = false,
 		.ready_fd = -1,
 
+		.screenshots = false,
 
 	};
 	wl_list_init(&state.images);
@@ -1351,6 +1608,27 @@ int main(int argc, char **argv) {
 	int daemonfd = state.args.daemonize ? daemonize_start() : -1;
 
 	struct swaylock_surface *surface;
+	// Once the session is locked, desktop screenshots cannot be obtained.
+	if ((state.args.screenshots) && state.screencopy_manager) {
+		wl_list_for_each(surface, &state.surfaces, link) {
+			if (!surface->output_ready) {
+				continue;
+			}
+			surface->screencopy_frame = zwlr_screencopy_manager_v1_capture_output(
+					state.screencopy_manager, false, surface->output);
+			zwlr_screencopy_frame_v1_add_listener(surface->screencopy_frame,
+					&screencopy_frame_listener, surface);
+		}
+		if (!wait_for_screencopy(&state)) {
+			swaylock_log(LOG_ERROR, "Wayland connection lost during screencopy");
+			exit_code = EXIT_FAILURE;
+			goto cleanup;
+		}
+	} else if (state.args.screenshots) {
+		swaylock_log(LOG_INFO, "Compositor does not support screencopy; "
+				"screenshots will not work");
+	}
+
 	state.test_surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
 	state.test_cairo = cairo_create(state.test_surface);
 

@@ -70,6 +70,7 @@ struct swaylock_args {
 	int ready_fd;
 	bool indicator_idle_visible;
 
+	bool screenshots;
 
 };
 
@@ -87,6 +88,7 @@ struct swaylock_state {
 	struct wl_display *display;
 	struct wl_compositor *compositor;
 	struct wl_subcompositor *subcompositor;
+	struct zwlr_screencopy_manager_v1 *screencopy_manager;
 	struct wl_shm *shm;
 	struct wl_list surfaces;
 	struct wl_list images;
@@ -106,12 +108,20 @@ struct swaylock_state {
 
 struct swaylock_surface {
 	cairo_surface_t *image;
+	struct {
+		uint32_t format, width, height, stride;
+		enum wl_output_transform transform;
+		void *data;
+		struct wl_buffer *buffer;
+		struct swaylock_image *image;
+	} screencopy;
 	struct swaylock_state *state;
 	struct wl_output *output;
 	uint32_t output_global_name;
 	struct wl_surface *surface; // surface for background
 	struct wl_surface *child; // indicator surface made into subsurface
 	struct wl_subsurface *subsurface;
+	struct zwlr_screencopy_frame_v1 *screencopy_frame;
 	struct ext_session_lock_surface_v1 *ext_session_lock_surface_v1;
 	struct pool_buffer indicator_buffers[2];
 	bool output_ready;
@@ -122,6 +132,7 @@ struct swaylock_surface {
 	uint32_t width, height;
 	int32_t scale;
 	enum wl_output_subpixel subpixel;
+	enum wl_output_transform transform;
 	char *output_name;
 	struct wl_list link;
 	struct wl_callback *frame;

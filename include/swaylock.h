@@ -7,6 +7,7 @@
 #include "cairo.h"
 #include "pool-buffer.h"
 #include "seat.h"
+#include "effects.h"
 
 // Indicator state: status of authentication attempt
 enum auth_state {
@@ -71,6 +72,8 @@ struct swaylock_args {
 	bool indicator_idle_visible;
 
 	bool screenshots;
+	struct swaylock_effect *effects;
+	int effects_count;
 
 };
 

@@ -27,11 +27,16 @@ if is_freebsd
 	add_project_arguments('-D_C11_SOURCE', language: 'c')
 endif
 
+if get_option('sse')
+	add_project_arguments('-DUSE_SSE', language: 'c')
+endif
+
 wayland_client = dependency('wayland-client', version: '>=1.20.0')
 wayland_protos = dependency('wayland-protocols', version: '>=1.25', fallback: 'wayland-protocols')
 wayland_scanner = dependency('wayland-scanner', version: '>=1.15.0', native: true)
 xkbcommon = dependency('xkbcommon')
 cairo = dependency('cairo')
+omp = dependency('openmp')
 gdk_pixbuf = dependency('gdk-pixbuf-2.0', required: get_option('gdk-pixbuf'))
 libpam = cc.find_library('pam', required: get_option('pam'))
 crypt = cc.find_library('crypt', required: not libpam.found())
@@ -90,6 +95,7 @@ dependencies = [
 	rt,
 	xkbcommon,
 	wayland_client,
+	omp
 ]
 
 sources = [
@@ -105,6 +111,7 @@ sources = [
 	'render.c',
 	'seat.c',
 	'unicode.c',
+	'effects.c',
 ]
 
 if libpam.found()

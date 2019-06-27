@@ -75,6 +75,10 @@ struct swaylock_args {
 	bool screenshots;
 	struct swaylock_effect *effects;
 	int effects_count;
+	bool indicator;
+	bool clock;
+	char *timestr;
+	char *datestr;
 	uint32_t fade_in;
 
 };

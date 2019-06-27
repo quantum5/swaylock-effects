@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <locale.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -211,6 +212,8 @@ static void destroy_effects(struct swaylock_effect *effects, int count) {
 static void destroy_args(struct swaylock_args *args) {
 	destroy_effects(args->effects, args->effects_count);
 	free(args->font);
+	free(args->timestr);
+	free(args->datestr);
 }
 
 static void destroy_state_resources(struct swaylock_state *state) {
@@ -917,6 +920,10 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		LO_EFFECT_PIXELATE,
 		LO_EFFECT_SCALE,
 		LO_EFFECT_GREYSCALE,
+		LO_INDICATOR,
+		LO_CLOCK,
+		LO_TIMESTR,
+		LO_DATESTR,
 		LO_FADE_IN,
 	};
 
@@ -980,6 +987,10 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"effect-pixelate", required_argument, NULL, LO_EFFECT_PIXELATE},
 		{"effect-scale", required_argument, NULL, LO_EFFECT_SCALE},
 		{"effect-greyscale", no_argument, NULL, LO_EFFECT_GREYSCALE},
+		{"indicator", no_argument, NULL, LO_INDICATOR},
+		{"clock", no_argument, NULL, LO_CLOCK},
+		{"timestr", required_argument, NULL, LO_TIMESTR},
+		{"datestr", required_argument, NULL, LO_DATESTR},
 		{"fade-in", required_argument, NULL, LO_FADE_IN},
 		{0, 0, 0, 0}
 	};
@@ -1023,6 +1034,14 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			"Same as --scaling=tile.\n"
 		"  -u, --no-unlock-indicator        "
 			"Disable the unlock indicator.\n"
+		"  --indicator                      "
+			"Always show the indicator.\n"
+		"  --clock                          "
+			"Show time and date.\n"
+		"  --timestr <format>               "
+			"The format string for the time. Defaults to '%T'.\n"
+		"  --datestr <format>               "
+			"The format string for the date. Defaults to '%a, %x'.\n"
 		"  -v, --version                    "
 			"Show the version number and quit.\n"
 		"  --bs-hl-color <color>            "
@@ -1442,6 +1461,28 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 				effect->tag = EFFECT_GREYSCALE;
 			}
 			break;
+		case LO_INDICATOR:
+			if (state) {
+				state->args.indicator = true;
+			}
+			break;
+		case LO_CLOCK:
+			if (state) {
+				state->args.clock = true;
+			}
+			break;
+		case LO_TIMESTR:
+			if (state) {
+				free(state->args.timestr);
+				state->args.timestr = strdup(optarg);
+			}
+			break;
+		case LO_DATESTR:
+			if (state) {
+				free(state->args.datestr);
+				state->args.datestr = strdup(optarg);
+			}
+			break;
 		case LO_FADE_IN:
 			if (state) {
 				state->args.fade_in = parse_seconds(optarg);
@@ -1561,6 +1602,12 @@ static void comm_in(int fd, short mask, void *data) {
 	}
 }
 
+static void timer_render(void *data) {
+	struct swaylock_state *state = (struct swaylock_state *)data;
+	damage_state(state);
+	loop_add_timer(state->eventloop, 1000, timer_render, state);
+}
+
 static void term_in(int fd, short mask, void *data) {
 	state.run_display = false;
 }
@@ -1595,6 +1642,7 @@ int main(int argc, char **argv) {
 	log_init(argc, argv);
 	initialize_pw_backend(argc, argv);
 	srand(time(NULL));
+	setlocale(LC_TIME, "");
 
 	enum line_mode line_mode = LM_LINE;
 	state.args = (struct swaylock_args){
@@ -1620,6 +1668,10 @@ int main(int argc, char **argv) {
 		.screenshots = false,
 		.effects = NULL,
 		.effects_count = 0,
+		.indicator = false,
+		.clock = false,
+		.timestr = strdup("%T"),
+		.datestr = strdup("%a, %x"),
 
 	};
 	wl_list_init(&state.images);
@@ -1820,6 +1872,10 @@ int main(int argc, char **argv) {
 	loop_add_fd(state.eventloop, get_comm_reply_fd(), POLLIN, comm_in, NULL);
 
 	loop_add_fd(state.eventloop, sigusr_fds[0], POLLIN, term_in, NULL);
+
+	if (state.args.clock) {
+		loop_add_timer(state.eventloop, 1000, timer_render, &state);
+	}
 
 	if (daemonfd >= 0 && (!fading || !loop_add_timer(state.eventloop,
 			state.args.fade_in + 500, daemonize_done, &daemonfd))) {

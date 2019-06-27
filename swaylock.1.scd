@@ -64,6 +64,18 @@ Locks your Wayland session.
 *-u, --no-unlock-indicator*
 	Disable the unlock indicator.
 
+*--indicator*
+	Always show the indicator.
+
+*--clock*
+	Show a clock in the indicator.
+
+*--timestr* <format>
+	The time format for the indicator clock. Defaults to '%T'.
+
+*--datestr* <format>
+	The date format for the indicator clock. Defaults to '%a, %x'.
+
 *-i, --image* [[<output>]:]<path>
 	Display the given image, optionally only on the given output. Use -c to set
 	a background color. If the path potentially contains a ':', prefix it with another

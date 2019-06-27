@@ -1,6 +1,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <time.h>
 #include <wayland-client.h>
 #include "cairo.h"
 #include "background-image.h"
@@ -59,6 +60,18 @@ static const struct wl_callback_listener surface_frame_listener = {
 };
 
 static bool render_frame(struct swaylock_surface *surface);
+
+static void timetext(struct swaylock_surface *surface, char **tstr, char **dstr) {
+	static char dbuf[256];
+	static char tbuf[256];
+
+	time_t t = time(NULL);
+	struct tm *tm = localtime(&t);
+	*tstr = tm && surface->state->args.timestr &&
+		strftime(tbuf, sizeof(tbuf), surface->state->args.timestr, tm) ? tbuf : NULL;
+	*dstr = tm && surface->state->args.datestr &&
+		strftime(dbuf, sizeof(dbuf), surface->state->args.datestr, tm) ? dbuf : NULL;
+}
 
 static void draw_background_image(cairo_t *cairo, cairo_surface_t *image,
 		enum background_mode mode, int width, int height, double alpha) {
@@ -182,12 +195,13 @@ static bool render_frame(struct swaylock_surface *surface) {
 
 	char attempts[4]; // like i3lock: count no more than 999
 	const char *text = NULL;
+	char *text_l1 = NULL, *text_l2 = NULL;
 	const char *layout_text = NULL;
 
-	bool draw_indicator = state->args.show_indicator &&
+	bool draw_indicator = state->args.indicator || (state->args.show_indicator &&
 		(state->auth_state != AUTH_STATE_IDLE ||
 			state->input_state != INPUT_STATE_IDLE ||
-			state->args.indicator_idle_visible);
+			state->args.indicator_idle_visible));
 
 	if (draw_indicator) {
 		if (state->input_state == INPUT_STATE_CLEAR) {
@@ -208,6 +222,13 @@ static bool render_frame(struct swaylock_surface *surface) {
 				} else {
 					snprintf(attempts, sizeof(attempts), "%d", state->failed_attempts);
 					text = attempts;
+				}
+			}
+
+			if (!text && state->args.clock) {
+				timetext(surface, &text_l1, &text_l2);
+				if (!text_l1 || !text_l2) {
+					text = text_l1 ? text_l1 : text_l2;
 				}
 			}
 
@@ -237,7 +258,7 @@ static bool render_frame(struct swaylock_surface *surface) {
 	int buffer_width = buffer_diameter;
 	int buffer_height = buffer_diameter;
 
-	if (text || layout_text) {
+	if (text || text_l1 || layout_text) {
 		cairo_set_antialias(state->test_cairo, CAIRO_ANTIALIAS_BEST);
 		configure_font_drawing(state->test_cairo, state, surface->subpixel, arc_radius);
 
@@ -247,6 +268,20 @@ static bool render_frame(struct swaylock_surface *surface) {
 			if (buffer_width < extents.width) {
 				buffer_width = extents.width;
 			}
+		}
+		if (text_l1 && text_l2) {
+			cairo_text_extents_t extents;
+			cairo_text_extents(state->test_cairo, text_l1, &extents);
+			if (buffer_width < extents.width) {
+				buffer_width = ceil(extents.width);
+			}
+			cairo_save(state->test_cairo);
+			cairo_set_font_size(state->test_cairo, arc_radius / 6.0f);
+			cairo_text_extents(state->test_cairo, text_l2, &extents);
+			if (buffer_width < extents.width) {
+				buffer_width = ceil(extents.width);
+			}
+			cairo_restore(state->test_cairo);
 		}
 		if (layout_text) {
 			cairo_text_extents_t extents;
@@ -341,7 +376,42 @@ static bool render_frame(struct swaylock_surface *surface) {
 			cairo_close_path(cairo);
 			cairo_new_sub_path(cairo);
 
+		} else if (text_l1 && text_l2) {
+			cairo_save(cairo);
+			cairo_text_extents_t extents_l1, extents_l2;
+			cairo_font_extents_t fe_l1, fe_l2;
+			double x_l1, y_l1, x_l2, y_l2;
 
+			/* Top */
+
+			cairo_text_extents(cairo, text_l1, &extents_l1);
+			cairo_font_extents(cairo, &fe_l1);
+			x_l1 = (buffer_width / 2) -
+				(extents_l1.width / 2 + extents_l1.x_bearing);
+			y_l1 = (buffer_diameter / 2) +
+				(fe_l1.height / 2 - fe_l1.descent) - arc_radius / 10.0f;
+
+			cairo_move_to(cairo, x_l1, y_l1);
+			cairo_show_text(cairo, text_l1);
+			cairo_close_path(cairo);
+			cairo_new_sub_path(cairo);
+
+			/* Bottom */
+
+			cairo_set_font_size(cairo, arc_radius / 6.0f);
+			cairo_text_extents(cairo, text_l2, &extents_l2);
+			cairo_font_extents(cairo, &fe_l2);
+			x_l2 = (buffer_width / 2) -
+				(extents_l2.width / 2 + extents_l2.x_bearing);
+			y_l2 = (buffer_diameter / 2) +
+				(fe_l2.height / 2 - fe_l2.descent) + arc_radius / 3.5f;
+
+			cairo_move_to(cairo, x_l2, y_l2);
+			cairo_show_text(cairo, text_l2);
+			cairo_close_path(cairo);
+			cairo_new_sub_path(cairo);
+
+			cairo_restore(cairo);
 		}
 
 		// Typing indicator: Highlight random part on keypress

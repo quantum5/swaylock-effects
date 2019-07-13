@@ -235,6 +235,10 @@ Locks your Wayland session.
 *--effect-greyscale*
 	Make the displayed image greyscale.
 
+*--effect-vignette <base>:<factor>*
+	Apply a vignette effect to images.
+	Base and factor should be numbers between 0 and 1.
+
 
 # SIGNALS
 

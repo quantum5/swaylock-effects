@@ -14,6 +14,10 @@ struct swaylock_effect {
 			int factor;
 		} pixelate;
 		double scale;
+		struct {
+			double base;
+			double factor;
+		} vignette;
 	} e;
 
 	enum {
@@ -21,6 +25,7 @@ struct swaylock_effect {
 		EFFECT_PIXELATE,
 		EFFECT_SCALE,
 		EFFECT_GREYSCALE,
+		EFFECT_VIGNETTE,
 	} tag;
 };
 

@@ -5,6 +5,11 @@
 
 #include "cairo.h"
 
+struct swaylock_effect_screen_pos {
+	float pos;
+	bool is_percent;
+};
+
 struct swaylock_effect {
 	union {
 		struct {
@@ -18,6 +23,24 @@ struct swaylock_effect {
 			double base;
 			double factor;
 		} vignette;
+		struct {
+			struct swaylock_effect_screen_pos x;
+			struct swaylock_effect_screen_pos y;
+			struct swaylock_effect_screen_pos w;
+			struct swaylock_effect_screen_pos h;
+			enum {
+				EFFECT_COMPOSE_GRAV_CENTER,
+				EFFECT_COMPOSE_GRAV_NW,
+				EFFECT_COMPOSE_GRAV_NE,
+				EFFECT_COMPOSE_GRAV_SW,
+				EFFECT_COMPOSE_GRAV_SE,
+				EFFECT_COMPOSE_GRAV_N,
+				EFFECT_COMPOSE_GRAV_S,
+				EFFECT_COMPOSE_GRAV_E,
+				EFFECT_COMPOSE_GRAV_W,
+			} gravity;
+			char *imgpath;
+		} compose;
 	} e;
 
 	enum {
@@ -26,6 +49,7 @@ struct swaylock_effect {
 		EFFECT_SCALE,
 		EFFECT_GREYSCALE,
 		EFFECT_VIGNETTE,
+		EFFECT_COMPOSE,
 	} tag;
 };
 

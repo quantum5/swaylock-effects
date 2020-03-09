@@ -239,6 +239,10 @@ Locks your Wayland session.
 	Apply a vignette effect to images.
 	Base and factor should be numbers between 0 and 1.
 
+*--effect-compose <position>;<size>;<gravity>;<path>*
+	Overlay another image to your lock screen.
+	The _position_, _size_ and _gravity_ part is optional.
+
 
 # SIGNALS
 

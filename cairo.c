@@ -1,4 +1,7 @@
 #include <stdint.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 #include <cairo/cairo.h>
 #include "cairo.h"
 #if HAVE_GDK_PIXBUF
@@ -27,6 +30,31 @@ cairo_subpixel_order_t to_cairo_subpixel_order(enum wl_output_subpixel subpixel)
 		return CAIRO_SUBPIXEL_ORDER_DEFAULT;
 	}
 	return CAIRO_SUBPIXEL_ORDER_DEFAULT;
+}
+
+cairo_surface_t *cairo_surface_duplicate(cairo_surface_t *src) {
+	uint32_t stride = cairo_image_surface_get_stride(src);
+	uint32_t height = cairo_image_surface_get_height(src);
+	uint32_t width = cairo_image_surface_get_width(src);
+	cairo_format_t format = cairo_image_surface_get_format(src);
+
+	cairo_surface_t *surface = cairo_image_surface_create(format, width, height);
+	if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(surface);
+		return NULL;
+	}
+
+	cairo_surface_flush(src);
+	cairo_surface_flush(surface);
+	unsigned char *in = cairo_image_surface_get_data(src);
+	unsigned char *out = cairo_image_surface_get_data(surface);
+	size_t out_stride = cairo_image_surface_get_stride(surface);
+	size_t row_size = stride < out_stride ? stride : out_stride;
+	for (size_t y = 0; y < height; ++y) {
+		memcpy(out + y * out_stride, in + y * stride, row_size);
+	}
+	cairo_surface_mark_dirty(surface);
+	return surface;
 }
 
 #if HAVE_GDK_PIXBUF

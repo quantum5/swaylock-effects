@@ -30,6 +30,27 @@
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 
+// returns a positive integer in milliseconds
+static uint32_t parse_seconds(const char *seconds) {
+	char *endptr;
+	errno = 0;
+	float val = strtof(seconds, &endptr);
+	if (errno != 0) {
+		swaylock_log(LOG_DEBUG, "Invalid number for seconds %s, defaulting to 0", seconds);
+		return 0;
+	}
+	if (endptr == seconds) {
+		swaylock_log(LOG_DEBUG, "No digits were found in %s, defaulting to 0", seconds);
+		return 0;
+	}
+	if (!isfinite(val) || val < 0 || val >= (INT_MAX - 500) / 1000.0) {
+		swaylock_log(LOG_DEBUG, "Seconds out of range for %s, defaulting to 0", seconds);
+		return 0;
+	}
+
+	return (uint32_t)floor(val * 1000.0);
+}
+
 static uint32_t parse_color(const char *color) {
 	if (color[0] == '#') {
 		++color;
@@ -169,6 +190,9 @@ static void destroy_surface(struct swaylock_surface *surface) {
 	if (surface->surface != NULL) {
 		wl_surface_destroy(surface->surface);
 	}
+	if (surface->screencopy.original_image != NULL) {
+		cairo_surface_destroy(surface->screencopy.original_image);
+	}
 	destroy_image(surface->screencopy.image);
 	destroy_buffer(&surface->indicator_buffers[0]);
 	destroy_buffer(&surface->indicator_buffers[1]);
@@ -239,6 +263,9 @@ static cairo_surface_t *select_image(struct swaylock_state *state,
 		struct swaylock_surface *surface);
 
 static bool surface_is_opaque(struct swaylock_surface *surface) {
+	if (!fade_is_complete(&surface->fade)) {
+		return false;
+	}
 	if (surface->image) {
 		return cairo_surface_get_content(surface->image) == CAIRO_CONTENT_COLOR;
 	}
@@ -248,6 +275,9 @@ static bool surface_is_opaque(struct swaylock_surface *surface) {
 static void create_surface(struct swaylock_surface *surface) {
 	struct swaylock_state *state = surface->state;
 
+	if (surface->screencopy.original_image != NULL) {
+		surface->fade.target_time = state->args.fade_in;
+	}
 
 	surface->image = select_image(state, surface);
 
@@ -484,6 +514,14 @@ static void handle_screencopy_frame_ready(void *data,
 	destroy_screencopy_buffer(surface);
 	if (image == NULL) {
 		swaylock_log(LOG_ERROR, "Failed to create image from screenshot");
+	} else if (state->args.fade_in) {
+		surface->screencopy.original_image = state->args.screenshots ?
+			cairo_surface_duplicate(image) : image;
+		if (!surface->screencopy.original_image) {
+			swaylock_log(LOG_ERROR,
+					"Failed to duplicate screenshot; disabling fade-in for output %s",
+					surface->output_name ? surface->output_name : "*");
+		}
 	}
 	if (image && state->args.screenshots) {
 		surface->screencopy.image->cairo_surface = image;
@@ -879,6 +917,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		LO_EFFECT_PIXELATE,
 		LO_EFFECT_SCALE,
 		LO_EFFECT_GREYSCALE,
+		LO_FADE_IN,
 	};
 
 	static struct option long_options[] = {
@@ -941,6 +980,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"effect-pixelate", required_argument, NULL, LO_EFFECT_PIXELATE},
 		{"effect-scale", required_argument, NULL, LO_EFFECT_SCALE},
 		{"effect-greyscale", no_argument, NULL, LO_EFFECT_GREYSCALE},
+		{"fade-in", required_argument, NULL, LO_FADE_IN},
 		{0, 0, 0, 0}
 	};
 
@@ -961,6 +1001,8 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			"Detach from the controlling terminal after locking.\n"
 		"  -R, --ready-fd <fd>              "
 			"File descriptor to send readiness notifications to.\n"
+		"  --fade-in <seconds>              "
+			"Make the lock screen fade in instead of just popping in.\n"
 		"  -h, --help                       "
 			"Show help message and quit.\n"
 		"  -i, --image [[<output>]:]<path>  "
@@ -1400,6 +1442,11 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 				effect->tag = EFFECT_GREYSCALE;
 			}
 			break;
+		case LO_FADE_IN:
+			if (state) {
+				state->args.fade_in = parse_seconds(optarg);
+			}
+			break;
 		default:
 			fprintf(stderr, "%s", usage);
 			return 1;
@@ -1616,6 +1663,13 @@ int main(int argc, char **argv) {
 		state.args.colors.line = state.args.colors.ring;
 	}
 
+	// Fade-in deliberately displays the previous desktop during the transition.
+	// Do not do so with --ready-fd's guarantee that desktop contents are hidden.
+	if (state.args.ready_fd >= 0 && state.args.fade_in) {
+		swaylock_log(LOG_INFO, "Disabling fade-in with --ready-fd");
+		state.args.fade_in = 0;
+	}
+
 	state.password.len = 0;
 	state.password.buffer_len = 1024;
 	state.password.buffer = password_buffer_create(state.password.buffer_len);
@@ -1686,7 +1740,7 @@ int main(int argc, char **argv) {
 
 	struct swaylock_surface *surface;
 	// Once the session is locked, desktop screenshots cannot be obtained.
-	if ((state.args.screenshots) && state.screencopy_manager) {
+	if ((state.args.screenshots || state.args.fade_in) && state.screencopy_manager) {
 		wl_list_for_each(surface, &state.surfaces, link) {
 			if (!surface->output_ready) {
 				continue;
@@ -1701,9 +1755,9 @@ int main(int argc, char **argv) {
 			exit_code = EXIT_FAILURE;
 			goto cleanup;
 		}
-	} else if (state.args.screenshots) {
+	} else if (state.args.screenshots || state.args.fade_in) {
 		swaylock_log(LOG_INFO, "Compositor does not support screencopy; "
-				"screenshots will not work");
+				"screenshots and fade-in will not work");
 	}
 
 	// Need to apply effects to all images *before* requesting ext_session_lock_v1
@@ -1721,9 +1775,11 @@ int main(int argc, char **argv) {
 	ext_session_lock_v1_add_listener(state.ext_session_lock_v1,
 		&ext_session_lock_v1_listener, &state);
 
+	bool fading = false;
 	wl_list_for_each(surface, &state.surfaces, link) {
 		if (surface->output_ready) {
 			create_surface(surface);
+			fading |= !fade_is_complete(&surface->fade);
 		}
 	}
 
@@ -1765,7 +1821,10 @@ int main(int argc, char **argv) {
 
 	loop_add_fd(state.eventloop, sigusr_fds[0], POLLIN, term_in, NULL);
 
-	daemonize_done(&daemonfd);
+	if (daemonfd >= 0 && (!fading || !loop_add_timer(state.eventloop,
+			state.args.fade_in + 500, daemonize_done, &daemonfd))) {
+		daemonize_done(&daemonfd);
+	}
 
 	// Start the animation and redraw the indicator.
 	damage_state(&state);
@@ -1779,6 +1838,7 @@ int main(int argc, char **argv) {
 		loop_poll(state.eventloop);
 	}
 
+	daemonize_done(&daemonfd); // In case we exit before --fade-in timeout
 	if (state.ext_session_lock_v1) {
 		ext_session_lock_v1_unlock_and_destroy(state.ext_session_lock_v1);
 		wl_display_roundtrip(state.display);

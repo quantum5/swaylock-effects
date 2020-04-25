@@ -47,6 +47,10 @@ static void surface_frame_handle_done(void *data, struct wl_callback *callback,
 	wl_callback_destroy(callback);
 	surface->frame = NULL;
 
+	if (!fade_is_complete(&surface->fade)) {
+		fade_update(&surface->fade, time);
+		surface->dirty = true;
+	}
 	render(surface);
 }
 
@@ -84,7 +88,7 @@ void render(struct swaylock_surface *surface) {
 
 	bool resized = buffer_width != surface->last_buffer_width ||
 		buffer_height != surface->last_buffer_height;
-	if (resized || surface->needs_ack) {
+	if (resized || surface->needs_ack || surface->fade.target_time) {
 		if (!create_buffer(state->shm, &buffer, buffer_width, buffer_height,
 				WL_SHM_FORMAT_ARGB8888)) {
 			swaylock_log(LOG_ERROR,
@@ -96,6 +100,13 @@ void render(struct swaylock_surface *surface) {
 		cairo_set_antialias(cairo, CAIRO_ANTIALIAS_BEST);
 
 		cairo_save(cairo);
+		bool fading = !fade_is_complete(&surface->fade);
+		if (fading) {
+			draw_background_image(cairo, surface->screencopy.original_image,
+				BACKGROUND_MODE_STRETCH, buffer_width, buffer_height, 1);
+			// Crossfade the finished background, not its color and image separately.
+			cairo_push_group(cairo);
+		}
 		cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
 		cairo_set_source_u32(cairo, state->args.colors.background);
 		cairo_paint(cairo);
@@ -103,6 +114,15 @@ void render(struct swaylock_surface *surface) {
 		if (surface->image && state->args.mode != BACKGROUND_MODE_SOLID_COLOR) {
 			draw_background_image(cairo, surface->image, state->args.mode,
 				buffer_width, buffer_height, 1);
+		}
+		if (fading) {
+			cairo_pop_group_to_source(cairo);
+			cairo_paint_with_alpha(cairo, surface->fade.alpha);
+		}
+		if (!fading && surface->fade.target_time) {
+			surface->fade.target_time = 0;
+			cairo_surface_destroy(surface->screencopy.original_image);
+			surface->screencopy.original_image = NULL;
 		}
 		cairo_restore(cairo);
 		cairo_identity_matrix(cairo);

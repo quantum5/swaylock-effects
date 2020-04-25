@@ -8,6 +8,7 @@
 #include "pool-buffer.h"
 #include "seat.h"
 #include "effects.h"
+#include "fade.h"
 
 // Indicator state: status of authentication attempt
 enum auth_state {
@@ -74,6 +75,7 @@ struct swaylock_args {
 	bool screenshots;
 	struct swaylock_effect *effects;
 	int effects_count;
+	uint32_t fade_in;
 
 };
 
@@ -116,6 +118,7 @@ struct swaylock_surface {
 		enum wl_output_transform transform;
 		void *data;
 		struct wl_buffer *buffer;
+		cairo_surface_t *original_image;
 		struct swaylock_image *image;
 	} screencopy;
 	struct swaylock_state *state;
@@ -132,6 +135,7 @@ struct swaylock_surface {
 	bool dirty;
 	bool needs_ack;
 	uint32_t configure_serial;
+	struct swaylock_fade fade;
 	uint32_t width, height;
 	int32_t scale;
 	enum wl_output_subpixel subpixel;

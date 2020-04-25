@@ -49,6 +49,10 @@ Locks your Wayland session.
 	At this point, the compositor guarantees that no security sensitive content
 	is visible on-screen.
 
+*--fade-in* <seconds>
+	Fade in the lock screen using a screenshot of the previous desktop.
+	This is disabled when *--ready-fd* is set.
+
 *-h, --help*
 	Show help message and quit.
 

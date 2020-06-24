@@ -53,6 +53,9 @@ Locks your Wayland session.
 	Fade in the lock screen using a screenshot of the previous desktop.
 	This is disabled when *--ready-fd* is set.
 
+*--submit-on-touch*
+	Submit password in response to a touch event.
+
 *--grace* <seconds>
 	Only require a password after some grace period.
 

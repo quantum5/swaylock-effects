@@ -292,7 +292,10 @@ static void handle_wl_output_description(void *data, struct wl_output *output,
 
 static void handle_wl_output_done(void *data, struct wl_output *output) {
 	struct swaylock_surface *surface = data;
-	if (!surface->created && surface->state->run_display) {
+	struct swaylock_state *state = surface->state;
+
+	surface->output_ready = true;
+	if (state->ext_session_lock_v1 && !surface->created) {
 		create_surface(surface);
 	}
 }
@@ -1295,7 +1298,9 @@ int main(int argc, char **argv) {
 
 	struct wl_registry *registry = wl_display_get_registry(state.display);
 	wl_registry_add_listener(registry, &registry_listener, &state);
-	if (wl_display_roundtrip(state.display) == -1) {
+	// Get the registry and then the names and scales of newly bound outputs.
+	if (wl_display_roundtrip(state.display) == -1 ||
+			wl_display_roundtrip(state.display) == -1) {
 		swaylock_log(LOG_ERROR, "wl_display_roundtrip() failed");
 		exit_code = EXIT_FAILURE;
 		goto cleanup;
@@ -1326,21 +1331,18 @@ int main(int argc, char **argv) {
 	}
 
 
+	struct swaylock_surface *surface;
+	state.test_surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
+	state.test_cairo = cairo_create(state.test_surface);
+
 	state.ext_session_lock_v1 = ext_session_lock_manager_v1_lock(state.ext_session_lock_manager_v1);
 	ext_session_lock_v1_add_listener(state.ext_session_lock_v1,
 		&ext_session_lock_v1_listener, &state);
 
-	if (wl_display_roundtrip(state.display) == -1) {
-		exit_code = EXIT_FAILURE;
-		goto cleanup;
-	}
-
-	state.test_surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
-	state.test_cairo = cairo_create(state.test_surface);
-
-	struct swaylock_surface *surface;
 	wl_list_for_each(surface, &state.surfaces, link) {
-		create_surface(surface);
+		if (surface->output_ready) {
+			create_surface(surface);
+		}
 	}
 
 	while (!state.locked) {

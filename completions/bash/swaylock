@@ -79,6 +79,7 @@ _swaylock()
     --text-ver-color
     --text-wrong-color
     --tiling
+    --trace
     --version
   )
 

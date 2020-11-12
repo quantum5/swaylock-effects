@@ -52,4 +52,5 @@ complete -c swaylock -l text-color                  --description "Sets the colo
 complete -c swaylock -l text-ver-color              --description "Sets the color of the text when verifying."
 complete -c swaylock -l text-wrong-color            --description "Sets the color of the text when invalid."
 complete -c swaylock -l tiling                 -s t --description "Same as --scaling=tile."
+complete -c swaylock -l trace                       --description "Enable tracing output."
 complete -c swaylock -l version                -s v --description "Show the version number and quit."

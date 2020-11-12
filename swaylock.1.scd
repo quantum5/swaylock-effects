@@ -31,6 +31,9 @@ Locks your Wayland session.
 *-d, --debug*
 	Enable debugging output.
 
+*--trace*
+	Enable tracing output.
+
 *-e, --ignore-empty-password*
 	When an empty password is provided, do not validate it.
 

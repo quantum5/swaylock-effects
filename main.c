@@ -195,6 +195,7 @@ int lenient_strcmp(char *a, char *b) {
 }
 
 static int daemonize_start() {
+	swaylock_trace();
 	int fds[2];
 	if (pipe(fds) != 0) {
 		swaylock_log(LOG_ERROR, "Failed to pipe");
@@ -222,6 +223,7 @@ static int daemonize_start() {
 }
 
 static void daemonize_done(void *fdptr) {
+	swaylock_trace();
 	int *fd = (int *)fdptr;
 	if (*fd < 0) {
 		return;
@@ -462,6 +464,7 @@ static void handle_wl_output_geometry(void *data, struct wl_output *wl_output,
 		int32_t x, int32_t y, int32_t width_mm, int32_t height_mm,
 		int32_t subpixel, const char *make, const char *model,
 		int32_t transform) {
+	swaylock_trace();
 	struct swaylock_surface *surface = data;
 	surface->subpixel = subpixel;
 	surface->transform = transform;
@@ -478,6 +481,7 @@ static void handle_wl_output_mode(void *data, struct wl_output *output,
 
 static void handle_wl_output_scale(void *data, struct wl_output *output,
 		int32_t factor) {
+	swaylock_trace();
 	struct swaylock_surface *surface = data;
 	surface->scale = factor;
 	if (surface->state->run_display) {
@@ -541,6 +545,7 @@ static cairo_surface_t *apply_effects(cairo_surface_t *image, struct swaylock_st
 static void handle_screencopy_frame_buffer(void *data,
 		struct zwlr_screencopy_frame_v1 *frame, uint32_t format, uint32_t width,
 		uint32_t height, uint32_t stride) {
+	swaylock_trace();
 	struct swaylock_surface *surface = data;
 
 	struct swaylock_image *image = calloc(1, sizeof(struct swaylock_image));
@@ -580,6 +585,7 @@ static void handle_screencopy_frame_buffer(void *data,
 
 static void handle_screencopy_frame_flags(void *data,
 		struct zwlr_screencopy_frame_v1 *frame, uint32_t flags) {
+	swaylock_trace();
 	struct swaylock_surface *surface = data;
 
 	// The transform affecting a screenshot consists of three parts:
@@ -627,6 +633,7 @@ static void handle_screencopy_frame_flags(void *data,
 static void handle_screencopy_frame_ready(void *data,
 		struct zwlr_screencopy_frame_v1 *frame, uint32_t tv_sec_hi,
 		uint32_t tv_sec_lo, uint32_t tv_nsec) {
+	swaylock_trace();
 	struct swaylock_surface *surface = data;
 	struct swaylock_state *state = surface->state;
 
@@ -660,6 +667,7 @@ static void handle_screencopy_frame_ready(void *data,
 
 static void handle_screencopy_frame_failed(void *data,
 		struct zwlr_screencopy_frame_v1 *frame) {
+	swaylock_trace();
 	struct swaylock_surface *surface = data;
 	fail_screencopy(surface, "Screencopy failed");
 }
@@ -724,6 +732,7 @@ static bool wait_for_screencopy(struct swaylock_state *state) {
 
 static void handle_wl_output_name(void *data, struct wl_output *output,
 		const char *name) {
+	swaylock_trace();
 	swaylock_log(LOG_DEBUG, "output name is %s", name);
 	struct swaylock_surface *surface = data;
 	surface->output_name = strdup(name);
@@ -735,6 +744,7 @@ static void handle_wl_output_description(void *data, struct wl_output *output,
 }
 
 static void handle_wl_output_done(void *data, struct wl_output *output) {
+	swaylock_trace();
 	struct swaylock_surface *surface = data;
 	struct swaylock_state *state = surface->state;
 
@@ -1007,6 +1017,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		LO_BS_HL_COLOR = 256,
 		LO_CAPS_LOCK_BS_HL_COLOR,
 		LO_CAPS_LOCK_KEY_HL_COLOR,
+		LO_TRACE,
 		LO_FONT,
 		LO_FONT_SIZE,
 		LO_IND_IDLE_VISIBLE,
@@ -1060,6 +1071,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"config", required_argument, NULL, 'C'},
 		{"color", required_argument, NULL, 'c'},
 		{"debug", no_argument, NULL, 'd'},
+		{"trace", no_argument, NULL, LO_TRACE},
 		{"ignore-empty-password", no_argument, NULL, 'e'},
 		{"daemonize", no_argument, NULL, 'f'},
 		{"ready-fd", required_argument, NULL, 'R'},
@@ -1139,6 +1151,8 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			"Turn the screen into the given color instead of light gray.\n"
 		"  -d, --debug                      "
 			"Enable debugging output.\n"
+		"  --trace                      "
+			"Enable tracing output.\n"
 		"  -e, --ignore-empty-password      "
 			"When an empty password is provided, do not validate it.\n"
 		"  -F, --show-failed-attempts       "
@@ -1306,6 +1320,9 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			break;
 		case 'd':
 			swaylock_log_init(LOG_DEBUG);
+			break;
+		case LO_TRACE:
+			swaylock_log_init(LOG_TRACE);
 			break;
 		case 'e':
 			if (state) {

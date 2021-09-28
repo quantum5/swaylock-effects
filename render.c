@@ -6,6 +6,13 @@
 #include "background-image.h"
 #include "swaylock.h"
 #include "log.h"
+#include "ext-session-lock-v1-client-protocol.h"
+
+// glib might or might not have already defined MIN,
+// depending on whether we have pixbuf or not...
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
 
 #define M_PI 3.14159265358979323846
 const float TYPE_INDICATOR_RANGE = M_PI / 3.0f;
@@ -58,7 +65,7 @@ void render(struct swaylock_surface *surface) {
 		return; // not yet configured
 	}
 
-	if (!surface->dirty || surface->frame) {
+	if (!surface->dirty || (surface->frame && !surface->needs_ack)) {
 		// Nothing to do or frame already pending
 		return;
 	}
@@ -66,9 +73,9 @@ void render(struct swaylock_surface *surface) {
 	bool need_destroy = false;
 	struct pool_buffer buffer;
 
-	if (buffer_width != surface->last_buffer_width ||
-			buffer_height != surface->last_buffer_height) {
-		need_destroy = true;
+	bool resized = buffer_width != surface->last_buffer_width ||
+		buffer_height != surface->last_buffer_height;
+	if (resized || surface->needs_ack) {
 		if (!create_buffer(state->shm, &buffer, buffer_width, buffer_height,
 				WL_SHM_FORMAT_ARGB8888)) {
 			swaylock_log(LOG_ERROR,
@@ -83,8 +90,8 @@ void render(struct swaylock_surface *surface) {
 		cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
 		cairo_set_source_u32(cairo, state->args.colors.background);
 		cairo_paint(cairo);
+		cairo_set_operator(cairo, CAIRO_OPERATOR_OVER);
 		if (surface->image && state->args.mode != BACKGROUND_MODE_SOLID_COLOR) {
-			cairo_set_operator(cairo, CAIRO_OPERATOR_OVER);
 			render_background_image(cairo, surface->image,
 				state->args.mode, buffer_width, buffer_height);
 		}
@@ -104,8 +111,15 @@ void render(struct swaylock_surface *surface) {
 
 	render_frame(surface);
 	surface->dirty = false;
-	surface->frame = wl_surface_frame(surface->surface);
-	wl_callback_add_listener(surface->frame, &surface_frame_listener, surface);
+	if (surface->needs_ack) {
+		ext_session_lock_surface_v1_ack_configure(surface->ext_session_lock_surface_v1,
+			surface->configure_serial);
+		surface->needs_ack = false;
+	}
+	if (!surface->frame) {
+		surface->frame = wl_surface_frame(surface->surface);
+		wl_callback_add_listener(surface->frame, &surface_frame_listener, surface);
+	}
 	wl_surface_commit(surface->surface);
 
 	if (need_destroy) {
@@ -138,7 +152,7 @@ static bool render_frame(struct swaylock_surface *surface) {
 	// determines the size/positioning of the surface
 
 	char attempts[4]; // like i3lock: count no more than 999
-	char *text = NULL;
+	const char *text = NULL;
 	const char *layout_text = NULL;
 
 	bool draw_indicator = state->args.show_indicator &&
@@ -281,6 +295,7 @@ static bool render_frame(struct swaylock_surface *surface) {
 		configure_font_drawing(cairo, state, surface->subpixel, arc_radius);
 		set_color_for_state(cairo, state, &state->args.colors.text);
 
+
 		if (text) {
 			cairo_text_extents_t extents;
 			cairo_font_extents_t fe;
@@ -296,6 +311,8 @@ static bool render_frame(struct swaylock_surface *surface) {
 			cairo_show_text(cairo, text);
 			cairo_close_path(cairo);
 			cairo_new_sub_path(cairo);
+
+
 		}
 
 		// Typing indicator: Highlight random part on keypress

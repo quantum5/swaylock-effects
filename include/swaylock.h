@@ -117,6 +117,8 @@ struct swaylock_surface {
 	bool output_ready;
 	bool created;
 	bool dirty;
+	bool needs_ack;
+	uint32_t configure_serial;
 	uint32_t width, height;
 	int32_t scale;
 	enum wl_output_subpixel subpixel;

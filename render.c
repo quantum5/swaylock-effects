@@ -355,6 +355,31 @@ static bool render_frame(struct swaylock_surface *surface) {
 	cairo_restore(cairo);
 
 	if (draw_indicator) {
+		// Draw indicator image
+		cairo_surface_t *image = state->indicator_image;
+		if (image && arc_radius > arc_thickness * 0.5) {
+			int height = cairo_image_surface_get_height(image);
+			int width = cairo_image_surface_get_width(image);
+			int smallest = MIN(height, width);
+			double radius = arc_radius - arc_thickness * 0.5;
+			double scale = radius * 2 / smallest;
+			double x = buffer_width * 0.5 / scale - width * 0.5;
+			double y = buffer_diameter * 0.5 / scale - height * 0.5;
+
+			// Create the arc that clips the image
+			cairo_arc(cairo,
+					buffer_width * 0.5,
+					buffer_diameter * 0.5,
+					radius,
+					0, 2 * M_PI);
+			// Scale cairo to make image fit the indicator
+			cairo_scale(cairo, scale, scale);
+			cairo_set_source_surface(cairo, image, x, y);
+			// Scale cairo back
+			cairo_scale(cairo, 1 / scale, 1 / scale);
+			cairo_fill(cairo);
+		}
+
 		// Fill inner circle
 		cairo_set_line_width(cairo, 0);
 		cairo_arc(cairo, buffer_width / 2, buffer_diameter / 2,

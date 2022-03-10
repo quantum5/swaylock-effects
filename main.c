@@ -354,6 +354,9 @@ static void destroy_state_resources(struct swaylock_state *state) {
 	wl_list_for_each_safe(image, next_image, &state->images, link) {
 		destroy_image(image);
 	}
+	if (state->indicator_image != NULL) {
+		cairo_surface_destroy(state->indicator_image);
+	}
 	if (state->password.buffer != NULL) {
 		password_buffer_destroy(state->password.buffer, state->password.buffer_len);
 	}
@@ -1028,6 +1031,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		LO_IND_X_POSITION,
 		LO_IND_Y_POSITION,
 		LO_IND_THICKNESS,
+		LO_IND_IMAGE,
 		LO_INSIDE_COLOR,
 		LO_INSIDE_CLEAR_COLOR,
 		LO_INSIDE_CAPS_LOCK_COLOR,
@@ -1105,6 +1109,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"indicator-thickness", required_argument, NULL, LO_IND_THICKNESS},
 		{"indicator-x-position", required_argument, NULL, LO_IND_X_POSITION},
 		{"indicator-y-position", required_argument, NULL, LO_IND_Y_POSITION},
+		{"indicator-image", required_argument, NULL, LO_IND_IMAGE},
 		{"inside-color", required_argument, NULL, LO_INSIDE_COLOR},
 		{"inside-clear-color", required_argument, NULL, LO_INSIDE_CLEAR_COLOR},
 		{"inside-caps-lock-color", required_argument, NULL, LO_INSIDE_CAPS_LOCK_COLOR},
@@ -1239,6 +1244,8 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			"Sets the horizontal position of the indicator.\n"
 		"  --indicator-y-position <y>       "
 			"Sets the vertical position of the indicator.\n"
+		"  --indicator-image <path>         "
+			"Display the given image inside of the indicator.\n"
 		"  --inside-color <color>           "
 			"Sets the color of the inside of the indicator.\n"
 		"  --inside-clear-color <color>     "
@@ -1480,6 +1487,17 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			if (state) {
 				state->args.override_indicator_y_position = true;
 				state->args.indicator_y_position = atoi(optarg);
+			}
+			break;
+		case LO_IND_IMAGE:
+			if (state) {
+				cairo_surface_t *image = load_background_image(optarg);
+				if (image) {
+					if (state->indicator_image) {
+						cairo_surface_destroy(state->indicator_image);
+					}
+					state->indicator_image = image;
+				}
 			}
 			break;
 		case LO_INSIDE_COLOR:

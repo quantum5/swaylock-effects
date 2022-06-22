@@ -1,0 +1,65 @@
+name: CI
+on:
+  push:
+    paths-ignore:
+      - '**.md'
+      - '**.scd'
+      - '**.xml'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - '**.scd'
+      - '**.xml'
+
+jobs:
+  build-fedora:
+    name: Build on Fedora
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          dnf install -y \
+            gcc \
+            cairo-devel \
+            libxkbcommon-devel \
+            pam-devel \
+            meson \
+            scdoc \
+            wayland-devel \
+            wayland-protocols-devel \
+            gdk-pixbuf2-devel
+
+      - name: Build
+        run: |
+          meson setup . output
+          meson compile -C output --verbose
+
+  build-freebsd:
+    name: Build on FreeBSD
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build on FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: |
+            pkg install -y \
+              cairo \
+              libxkbcommon \
+              meson \
+              pkgconf \
+              scdoc \
+              wayland \
+              wayland-protocols \
+              gdk-pixbuf2
+          run: |
+            meson setup . output
+            meson compile -C output --verbose

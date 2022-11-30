@@ -113,6 +113,34 @@ enum background_mode parse_background_mode(const char *mode) {
 
 cairo_surface_t *load_background_from_buffer(void *buf, uint32_t format,
 		uint32_t width, uint32_t height, uint32_t stride, enum wl_output_transform transform) {
+	// The transform below operates on four-byte pixels. Expand packed RGB/BGR
+	// first so rotations also work with three-byte pixels and padded rows.
+	if (format == WL_SHM_FORMAT_BGR888 || format == WL_SHM_FORMAT_RGB888) {
+		if (!width || width > UINT32_MAX / 4 || !height ||
+				stride < width * 3 || height > SIZE_MAX / (width * 4)) {
+			return NULL;
+		}
+		uint32_t expanded_stride = width * 4;
+		unsigned char *expanded = malloc((size_t)expanded_stride * height);
+		if (!expanded) {
+			return NULL;
+		}
+		bool bgr = format == WL_SHM_FORMAT_BGR888;
+		for (size_t y = 0; y < height; ++y) {
+			const unsigned char *src = (const unsigned char *)buf + y * stride;
+			unsigned char *dst = expanded + y * expanded_stride;
+			for (size_t x = 0; x < width; ++x, src += 3, dst += 4) {
+				dst[0] = src[bgr ? 2 : 0];
+				dst[1] = src[1];
+				dst[2] = src[bgr ? 0 : 2];
+				dst[3] = 0;
+			}
+		}
+		cairo_surface_t *image = load_background_from_buffer(expanded,
+			WL_SHM_FORMAT_XRGB8888, width, height, expanded_stride, transform);
+		free(expanded);
+		return image;
+	}
 	if (!width || width > UINT32_MAX / 4 || !height || stride < width * 4) {
 		return NULL;
 	}

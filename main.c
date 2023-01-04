@@ -59,29 +59,21 @@ int lenient_strcmp(char *a, char *b) {
 	}
 }
 
-static void daemonize(void) {
+static int daemonize_start() {
 	int fds[2];
 	if (pipe(fds) != 0) {
 		swaylock_log(LOG_ERROR, "Failed to pipe");
 		exit(1);
 	}
-	if (fork() == 0) {
+	pid_t pid = fork();
+	if (pid < 0) {
+		swaylock_log_errno(LOG_ERROR, "Failed to fork");
+		exit(EXIT_FAILURE);
+	}
+	if (pid == 0) {
 		setsid();
 		close(fds[0]);
-		int devnull = open("/dev/null", O_RDWR);
-		dup2(devnull, STDOUT_FILENO);
-		dup2(devnull, STDERR_FILENO);
-		close(devnull);
-		uint8_t success = 0;
-		if (chdir("/") != 0) {
-			write(fds[1], &success, 1);
-			exit(1);
-		}
-		success = 1;
-		if (write(fds[1], &success, 1) != 1) {
-			exit(1);
-		}
-		close(fds[1]);
+		return fds[1];
 	} else {
 		close(fds[1]);
 		uint8_t success;
@@ -91,6 +83,30 @@ static void daemonize(void) {
 		}
 		close(fds[0]);
 		exit(0);
+	}
+}
+
+static void daemonize_done(void *fdptr) {
+	int *fd = (int *)fdptr;
+	if (*fd < 0) {
+		return;
+	}
+
+	uint8_t success = 1;
+	if (write(*fd, &success, 1) != 1) {
+		swaylock_log(LOG_ERROR, "Failed to tell parent process that daemonization is done");
+		exit(1);
+	}
+	close(*fd);
+	*fd = -1;
+	(void)chdir("/");
+	int devnull = open("/dev/null", O_RDWR);
+	if (devnull >= 0) {
+		dup2(devnull, STDOUT_FILENO);
+		dup2(devnull, STDERR_FILENO);
+		if (devnull > STDERR_FILENO) {
+			close(devnull);
+		}
 	}
 }
 
@@ -1330,6 +1346,8 @@ int main(int argc, char **argv) {
 		goto cleanup;
 	}
 
+	// Fork before running any effects, which can start OpenMP threads.
+	int daemonfd = state.args.daemonize ? daemonize_start() : -1;
 
 	struct swaylock_surface *surface;
 	state.test_surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
@@ -1353,6 +1371,19 @@ int main(int argc, char **argv) {
 		}
 	}
 
+	// A caller can signal us as soon as readiness is reported. Arm the
+	// self-pipe handler first so SIGUSR1 cannot abandon a locked session.
+	struct sigaction sa = {
+		.sa_handler = do_sigusr,
+		.sa_flags = SA_RESTART,
+	};
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGUSR1, &sa, NULL) == -1) {
+		swaylock_log_errno(LOG_ERROR, "Failed to install SIGUSR1 handler");
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
+	}
+
 	if (state.args.ready_fd >= 0) {
 		if (write(state.args.ready_fd, "\n", 1) != 1) {
 			swaylock_log(LOG_ERROR, "Failed to send readiness notification");
@@ -1362,9 +1393,6 @@ int main(int argc, char **argv) {
 		close(state.args.ready_fd);
 		state.args.ready_fd = -1;
 	}
-	if (state.args.daemonize) {
-		daemonize();
-	}
 
 	loop_add_fd(state.eventloop, wl_display_get_fd(state.display), POLLIN,
 			display_in, NULL);
@@ -1373,11 +1401,10 @@ int main(int argc, char **argv) {
 
 	loop_add_fd(state.eventloop, sigusr_fds[0], POLLIN, term_in, NULL);
 
-	struct sigaction sa;
-	sa.sa_handler = do_sigusr;
-	sigemptyset(&sa.sa_mask);
-	sa.sa_flags = SA_RESTART;
-	sigaction(SIGUSR1, &sa, NULL);
+	daemonize_done(&daemonfd);
+
+	// Start the animation and redraw the indicator.
+	damage_state(&state);
 
 	state.run_display = true;
 	while (state.run_display) {

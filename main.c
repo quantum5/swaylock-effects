@@ -1017,7 +1017,6 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		LO_BS_HL_COLOR = 256,
 		LO_CAPS_LOCK_BS_HL_COLOR,
 		LO_CAPS_LOCK_KEY_HL_COLOR,
-		LO_TRACE,
 		LO_FONT,
 		LO_FONT_SIZE,
 		LO_IND_IDLE_VISIBLE,
@@ -1071,7 +1070,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"config", required_argument, NULL, 'C'},
 		{"color", required_argument, NULL, 'c'},
 		{"debug", no_argument, NULL, 'd'},
-		{"trace", no_argument, NULL, LO_TRACE},
+		{"trace", no_argument, NULL, 't'},
 		{"ignore-empty-password", no_argument, NULL, 'e'},
 		{"daemonize", no_argument, NULL, 'f'},
 		{"ready-fd", required_argument, NULL, 'R'},
@@ -1083,7 +1082,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"line-uses-inside", no_argument, NULL, 'n'},
 		{"line-uses-ring", no_argument, NULL, 'r'},
 		{"scaling", required_argument, NULL, 's'},
-		{"tiling", no_argument, NULL, 't'},
+		{"tiling", no_argument, NULL, 'T'},
 		{"no-unlock-indicator", no_argument, NULL, 'u'},
 		{"show-keyboard-layout", no_argument, NULL, 'k'},
 		{"hide-keyboard-layout", no_argument, NULL, 'K'},
@@ -1151,7 +1150,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			"Turn the screen into the given color instead of light gray.\n"
 		"  -d, --debug                      "
 			"Enable debugging output.\n"
-		"  --trace                      "
+		"  -t, --trace                      "
 			"Enable tracing output.\n"
 		"  -e, --ignore-empty-password      "
 			"When an empty password is provided, do not validate it.\n"
@@ -1187,7 +1186,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			"Show the current Caps Lock state also on the indicator.\n"
 		"  -s, --scaling <mode>             "
 			"Image scaling mode: stretch, fill, fit, center, tile, solid_color.\n"
-		"  -t, --tiling                     "
+		"  -T, --tiling                     "
 			"Same as --scaling=tile.\n"
 		"  -u, --no-unlock-indicator        "
 			"Disable the unlock indicator.\n"
@@ -1302,7 +1301,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 	optind = 1;
 	while (1) {
 		int opt_idx = 0;
-		c = getopt_long(argc, argv, "c:deFfhi:SkKLlnrs:tuvC:R:", long_options,
+		c = getopt_long(argc, argv, "c:deFfhi:SkKLlnrs:tTuvC:R:", long_options,
 				&opt_idx);
 		if (c == -1) {
 			break;
@@ -1321,7 +1320,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		case 'd':
 			swaylock_log_init(LOG_DEBUG);
 			break;
-		case LO_TRACE:
+		case 't':
 			swaylock_log_init(LOG_TRACE);
 			break;
 		case 'e':
@@ -1392,7 +1391,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 				}
 			}
 			break;
-		case 't':
+		case 'T':
 			if (state) {
 				state->args.mode = BACKGROUND_MODE_TILE;
 			}

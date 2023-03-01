@@ -56,6 +56,15 @@ static const struct wl_callback_listener surface_frame_listener = {
 
 static bool render_frame(struct swaylock_surface *surface);
 
+static void draw_background_image(cairo_t *cairo, cairo_surface_t *image,
+		enum background_mode mode, int width, int height, double alpha) {
+	cairo_surface_t *scaled = scale_background_image(image, mode, width, height);
+	if (scaled) {
+		render_background_image(cairo, scaled, alpha);
+		cairo_surface_destroy(scaled);
+	}
+}
+
 void render(struct swaylock_surface *surface) {
 	struct swaylock_state *state = surface->state;
 
@@ -92,8 +101,8 @@ void render(struct swaylock_surface *surface) {
 		cairo_paint(cairo);
 		cairo_set_operator(cairo, CAIRO_OPERATOR_OVER);
 		if (surface->image && state->args.mode != BACKGROUND_MODE_SOLID_COLOR) {
-			render_background_image(cairo, surface->image,
-				state->args.mode, buffer_width, buffer_height);
+			draw_background_image(cairo, surface->image, state->args.mode,
+				buffer_width, buffer_height, 1);
 		}
 		cairo_restore(cairo);
 		cairo_identity_matrix(cairo);

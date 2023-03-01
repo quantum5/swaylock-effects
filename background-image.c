@@ -1,7 +1,11 @@
+#define _DEFAULT_SOURCE
 #include <assert.h>
+#include <stdlib.h>
+#include <string.h>
 #include "background-image.h"
 #include "cairo.h"
 #include "log.h"
+#include "swaylock.h"
 
 enum background_mode parse_background_mode(const char *mode) {
 	if (strcmp(mode, "stretch") == 0) {
@@ -56,12 +60,21 @@ cairo_surface_t *load_background_image(const char *path) {
 	return image;
 }
 
-void render_background_image(cairo_t *cairo, cairo_surface_t *image,
+cairo_surface_t *scale_background_image(cairo_surface_t *image,
 		enum background_mode mode, int buffer_width, int buffer_height) {
+	if (image == NULL) {
+		return NULL;
+	}
+
+	cairo_surface_t *target = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, buffer_width, buffer_height);
+	if (cairo_surface_status(target) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(target);
+		return NULL;
+	}
+	cairo_t *cairo = cairo_create(target);
 	double width = cairo_image_surface_get_width(image);
 	double height = cairo_image_surface_get_height(image);
 
-	cairo_save(cairo);
 	switch (mode) {
 	case BACKGROUND_MODE_STRETCH:
 		cairo_scale(cairo,
@@ -117,6 +130,7 @@ void render_background_image(cairo_t *cairo, cairo_surface_t *image,
 		cairo_pattern_t *pattern = cairo_pattern_create_for_surface(image);
 		cairo_pattern_set_extend(pattern, CAIRO_EXTEND_REPEAT);
 		cairo_set_source(cairo, pattern);
+		cairo_pattern_destroy(pattern);
 		break;
 	}
 	case BACKGROUND_MODE_SOLID_COLOR:
@@ -124,6 +138,20 @@ void render_background_image(cairo_t *cairo, cairo_surface_t *image,
 		assert(0);
 		break;
 	}
+
+	cairo_pattern_set_filter(cairo_get_source(cairo), CAIRO_FILTER_BILINEAR);
 	cairo_paint(cairo);
+	cairo_destroy(cairo);
+	return target;
+}
+
+void render_background_image(cairo_t *cairo, cairo_surface_t *image, double alpha) {
+	if (image == NULL) {
+		return;
+	}
+
+	cairo_save(cairo);
+	cairo_set_source_surface(cairo, image, 0, 0);
+	cairo_paint_with_alpha(cairo, alpha);
 	cairo_restore(cairo);
 }

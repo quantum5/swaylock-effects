@@ -2,7 +2,7 @@ swaylock(1)
 
 # NAME
 
-swaylock - Screen locker for Wayland
+swaylock-effects - Fancier screen locker for Wayland
 
 # SYNOPSIS
 
@@ -203,6 +203,7 @@ Locks your Wayland session.
 *--text-wrong-color* <rrggbb[aa]>
 	Sets the color of the text when invalid.
 
+
 # SIGNALS
 
 *SIGUSR1*
@@ -210,6 +211,8 @@ Locks your Wayland session.
 
 # AUTHORS
 
-Maintained by Drew DeVault <sir@cmpwn.com>, who is assisted by other open
-source contributors. For more information about swaylock development, see
-https://github.com/swaywm/swaylock.
+Originally written by Simon Ser as swaylock, part of the Sway project.
+Forked as swaylock-effects by Martin Dørum, who added the visual effects.
+Further maintained by Jakub Jirutka.
+Currently maintained by Han Boetes <hboetes@gmail.com>.
+For more information, see https://github.com/hboetes/swaylock-effects.

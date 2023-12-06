@@ -116,6 +116,9 @@ Locks your Wayland session.
 *-l, --indicator-caps-lock*
 	Show the current Caps Lock state also on the indicator.
 
+*-p, --fingerprint*
+	Enable fingerprint scanning. Fprint is required.
+
 *-s, --scaling*
 	Image scaling mode: _stretch_, _fill_, _fit_, _center_, _tile_,
 	_solid\_color_. Use _solid\_color_ to display only the background color, even

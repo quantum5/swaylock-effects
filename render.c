@@ -213,7 +213,7 @@ static bool render_frame(struct swaylock_surface *surface) {
 	bool draw_indicator = state->args.indicator || (state->args.show_indicator &&
 		state->auth_state != AUTH_STATE_GRACE &&
 		(state->auth_state != AUTH_STATE_IDLE ||
-			state->input_state != INPUT_STATE_IDLE ||
+			state->input_state != INPUT_STATE_IDLE || state->fingerprint_msg ||
 			state->args.indicator_idle_visible));
 
 	if (draw_indicator) {
@@ -224,6 +224,8 @@ static bool render_frame(struct swaylock_surface *surface) {
 			text = "Verifying";
 		} else if (state->auth_state == AUTH_STATE_INVALID) {
 			text = "Wrong";
+		} else if (state->fingerprint_msg) {
+			text = state->fingerprint_msg;
 		} else {
 			// Caps Lock has higher priority
 			if (state->xkb.caps_lock && state->args.show_caps_lock_text) {

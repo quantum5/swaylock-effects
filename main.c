@@ -191,6 +191,12 @@ static void destroy_surface(struct swaylock_surface *surface) {
 	if (surface->surface != NULL) {
 		wl_surface_destroy(surface->surface);
 	}
+	if (surface->scaled_image != NULL) {
+		cairo_surface_destroy(surface->scaled_image);
+	}
+	if (surface->screencopy.scaled_image != NULL) {
+		cairo_surface_destroy(surface->screencopy.scaled_image);
+	}
 	if (surface->screencopy.original_image != NULL) {
 		cairo_surface_destroy(surface->screencopy.original_image);
 	}

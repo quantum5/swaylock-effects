@@ -194,6 +194,9 @@ void swaylock_handle_key(struct swaylock_state *state,
 		damage_state(state);
 		break;
 	case XKB_KEY_Escape:
+		if (state->fingerprint_active) {
+			*state->fingerprint_active = 1;
+		}
 		clear_password_buffer(&state->password);
 		state->input_state = INPUT_STATE_CLEAR;
 		cancel_password_clear(state);
@@ -227,6 +230,9 @@ void swaylock_handle_key(struct swaylock_state *state,
 	case XKB_KEY_c: /* fallthrough */
 	case XKB_KEY_u:
 		if (state->xkb.control) {
+			if (keysym == XKB_KEY_u && state->fingerprint_active) {
+				*state->fingerprint_active = 1;
+			}
 			clear_password_buffer(&state->password);
 			state->input_state = INPUT_STATE_CLEAR;
 			cancel_password_clear(state);

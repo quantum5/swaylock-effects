@@ -147,8 +147,18 @@ static void verify_result(GObject *object, const char *result, gboolean done, vo
 		state->completed = FALSE;
 		state->match = FALSE;
 
-		swaylock_log(LOG_INFO, "Fingerprint device error/disconnect (%s), will retry", result);
-		display_message(state, "Fingerprint: reconnecting...");
+		if (state->on_demand) {
+			state->active = 0;
+			swaylock_log(LOG_INFO,
+					"Fingerprint device error/disconnect (%s), deactivating on-demand scanner",
+					result);
+			display_message(state, "Press ESC to retry fingerprint");
+		} else {
+			swaylock_log(LOG_INFO,
+					"Fingerprint device error/disconnect (%s), will retry",
+					result);
+			display_message(state, "Fingerprint: reconnecting...");
+		}
 		return;
 	}
 
@@ -233,6 +243,7 @@ static void release_callback(GObject *source_object, GAsyncResult *res,
 void fingerprint_init(struct FingerprintState *fingerprint_state,
 					  struct swaylock_state *swaylock_state) {
 	memset(fingerprint_state, 0, sizeof(struct FingerprintState));
+	fingerprint_state->active = 1; /* default on; --fingerprint-on-demand overrides to 0 */
 	fingerprint_state->sw_state = swaylock_state;
 	create_manager(fingerprint_state);
 	if (fingerprint_state->manager == NULL || fingerprint_state->connection == NULL) {
@@ -243,6 +254,9 @@ void fingerprint_init(struct FingerprintState *fingerprint_state,
 int fingerprint_verify(struct FingerprintState *fingerprint_state) {
 	/* VerifyStatus signals are processing, do not wait for completion. */
 	g_main_context_iteration (NULL, FALSE);
+	if (!fingerprint_state->active) {
+		return false;
+	}
 	if (fingerprint_state->manager == NULL ||
 		fingerprint_state->connection == NULL) {
 		return false;

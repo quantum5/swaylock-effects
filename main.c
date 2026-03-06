@@ -1146,6 +1146,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 		{"grace-no-mouse", no_argument, NULL, LO_GRACE_NO_MOUSE},
 		{"grace-no-touch", no_argument, NULL, LO_GRACE_NO_TOUCH},
 #if HAVE_FINGERPRINT
+		{"fingerprint-on-demand", no_argument, NULL, 'P'},
 #endif
 		{0, 0, 0, 0}
 	};
@@ -1196,6 +1197,8 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 #if HAVE_FINGERPRINT
 		"  -p, --fingerprint                "
 			"Enable fingerprint scanning. Fprint is required.\n"
+		"  -P, --fingerprint-on-demand      "
+			"Use this for external scanners that only work for ~2 minutes.\n"
 			"                               Press C-u or ESC to start the scanner.\n"
 #endif
 		"  -s, --scaling <mode>             "
@@ -1315,7 +1318,7 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 	optind = 1;
 	while (1) {
 		int opt_idx = 0;
-		c = getopt_long(argc, argv, "c:deFfhi:SkKLlnprs:tTuvC:R:", long_options,
+		c = getopt_long(argc, argv, "c:deFfhi:SkKLlnpPrs:tTuvC:R:", long_options,
 				&opt_idx);
 		if (c == -1) {
 			break;
@@ -1714,6 +1717,12 @@ static int parse_options(int argc, char **argv, struct swaylock_state *state,
 			}
 			break;
 #if HAVE_FINGERPRINT
+		case 'P':
+			if (state) {
+				state->args.fingerprint = true;
+				state->args.fingerprint_on_demand = true;
+			}
+			break;
 #endif
 		default:
 			fprintf(stderr, "%s", usage);
@@ -2129,6 +2138,11 @@ int main(int argc, char **argv) {
 	struct FingerprintState fingerprint_state;
 	if (state.args.fingerprint) {
 		fingerprint_init(&fingerprint_state, &state);
+		fingerprint_state.on_demand = state.args.fingerprint_on_demand;
+		if (state.args.fingerprint_on_demand) {
+			fingerprint_state.active = 0;
+			state.fingerprint_active = &fingerprint_state.active;
+		}
 		loop_add_timer(state.eventloop, 100, check_fingerprint,
 			&fingerprint_state);
 	}

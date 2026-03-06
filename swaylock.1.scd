@@ -119,6 +119,10 @@ Locks your Wayland session.
 *-p, --fingerprint*
 	Enable fingerprint scanning. Fprint is required.
 
+*-P, --fingerprint-on-demand*
+	Use this for external scanners that only work for ~2 minutes.
+	Press C-u or ESC to start the scanner.
+
 *-s, --scaling*
 	Image scaling mode: _stretch_, _fill_, _fit_, _center_, _tile_,
 	_solid\_color_. Use _solid\_color_ to display only the background color, even

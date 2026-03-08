@@ -133,18 +133,25 @@ void loop_add_fd(struct loop *loop, int fd, short mask,
 		swaylock_log(LOG_ERROR, "Unable to allocate memory for event");
 		return;
 	}
-	event->callback = callback;
-	event->data = data;
-	wl_list_insert(loop->fd_events.prev, &event->link);
 
 	struct pollfd pfd = {fd, mask, 0};
 
 	if (loop->fd_length == loop->fd_capacity) {
-		loop->fd_capacity += 10;
-		loop->fds = realloc(loop->fds,
-				sizeof(struct pollfd) * loop->fd_capacity);
+		int capacity = loop->fd_capacity + 10;
+		struct pollfd *fds = realloc(loop->fds,
+				sizeof(struct pollfd) * capacity);
+		if (!fds) {
+			swaylock_log(LOG_ERROR, "Unable to realloc fds");
+			free(event);
+			return;
+		}
+		loop->fds = fds;
+		loop->fd_capacity = capacity;
 	}
 
+	event->callback = callback;
+	event->data = data;
+	wl_list_insert(loop->fd_events.prev, &event->link);
 	loop->fds[loop->fd_length++] = pfd;
 }
 

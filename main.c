@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE
 #include <assert.h>
 #include <ctype.h>
 #include <errno.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <limits.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -18,6 +20,7 @@
 #include "background-image.h"
 #include "cairo.h"
 #include "comm.h"
+#include "config.h"
 #include "log.h"
 #include "loop.h"
 #include "password-buffer.h"
@@ -91,6 +94,23 @@ static void daemonize(void) {
 	}
 }
 
+static int sigusr_fds[2] = {-1, -1};
+
+static void destroy_image(struct swaylock_image *image) {
+	if (image == NULL) {
+		return;
+	}
+	if (image->link.prev != NULL && image->link.next != NULL) {
+		wl_list_remove(&image->link);
+	}
+	if (image->cairo_surface != NULL) {
+		cairo_surface_destroy(image->cairo_surface);
+	}
+	free(image->output_name);
+	free(image->path);
+	free(image);
+}
+
 static void destroy_surface(struct swaylock_surface *surface) {
 	if (surface->frame != NULL) {
 		wl_callback_destroy(surface->frame);
@@ -111,7 +131,56 @@ static void destroy_surface(struct swaylock_surface *surface) {
 	destroy_buffer(&surface->indicator_buffers[0]);
 	destroy_buffer(&surface->indicator_buffers[1]);
 	wl_output_release(surface->output);
+	free(surface->output_name);
 	free(surface);
+}
+
+static void destroy_args(struct swaylock_args *args) {
+	free(args->font);
+}
+
+static void destroy_state_resources(struct swaylock_state *state) {
+	struct swaylock_surface *surface, *next_surface;
+	wl_list_for_each_safe(surface, next_surface, &state->surfaces, link) {
+		destroy_surface(surface);
+	}
+	struct swaylock_image *image, *next_image;
+	wl_list_for_each_safe(image, next_image, &state->images, link) {
+		destroy_image(image);
+	}
+	if (state->password.buffer != NULL) {
+		password_buffer_destroy(state->password.buffer, state->password.buffer_len);
+	}
+	if (state->xkb.state != NULL) {
+		xkb_state_unref(state->xkb.state);
+	}
+	if (state->xkb.keymap != NULL) {
+		xkb_keymap_unref(state->xkb.keymap);
+	}
+	if (state->xkb.context != NULL) {
+		xkb_context_unref(state->xkb.context);
+	}
+	if (state->eventloop != NULL) {
+		loop_destroy(state->eventloop);
+	}
+	if (state->test_cairo != NULL) {
+		cairo_destroy(state->test_cairo);
+	}
+	if (state->test_surface != NULL) {
+		cairo_surface_destroy(state->test_surface);
+	}
+	if (state->display != NULL) {
+		wl_display_disconnect(state->display);
+	}
+	if (sigusr_fds[0] >= 0) {
+		close(sigusr_fds[0]);
+		sigusr_fds[0] = -1;
+	}
+	if (sigusr_fds[1] >= 0) {
+		close(sigusr_fds[1]);
+		sigusr_fds[1] = -1;
+	}
+	destroy_args(&state->args);
 }
 
 static const struct ext_session_lock_surface_v1_listener ext_session_lock_surface_v1_listener;
@@ -128,6 +197,7 @@ static bool surface_is_opaque(struct swaylock_surface *surface) {
 
 static void create_surface(struct swaylock_surface *surface) {
 	struct swaylock_state *state = surface->state;
+
 
 	surface->image = select_image(state, surface);
 
@@ -198,13 +268,6 @@ static void handle_wl_output_mode(void *data, struct wl_output *output,
 	// Who cares
 }
 
-static void handle_wl_output_done(void *data, struct wl_output *output) {
-	struct swaylock_surface *surface = data;
-	if (!surface->created && surface->state->run_display) {
-		create_surface(surface);
-	}
-}
-
 static void handle_wl_output_scale(void *data, struct wl_output *output,
 		int32_t factor) {
 	struct swaylock_surface *surface = data;
@@ -217,6 +280,7 @@ static void handle_wl_output_scale(void *data, struct wl_output *output,
 
 static void handle_wl_output_name(void *data, struct wl_output *output,
 		const char *name) {
+	swaylock_log(LOG_DEBUG, "output name is %s", name);
 	struct swaylock_surface *surface = data;
 	surface->output_name = strdup(name);
 }
@@ -224,6 +288,13 @@ static void handle_wl_output_name(void *data, struct wl_output *output,
 static void handle_wl_output_description(void *data, struct wl_output *output,
 		const char *description) {
 	// Who cares
+}
+
+static void handle_wl_output_done(void *data, struct wl_output *output) {
+	struct swaylock_surface *surface = data;
+	if (!surface->created && surface->state->run_display) {
+		create_surface(surface);
+	}
 }
 
 struct wl_output_listener _wl_output_listener = {
@@ -253,6 +324,7 @@ static const struct ext_session_lock_v1_listener ext_session_lock_v1_listener = 
 
 static void handle_global(void *data, struct wl_registry *registry,
 		uint32_t name, const char *interface, uint32_t version) {
+
 	struct swaylock_state *state = data;
 	if (strcmp(interface, wl_compositor_interface.name) == 0) {
 		state->compositor = wl_registry_bind(registry, name,
@@ -279,6 +351,7 @@ static void handle_global(void *data, struct wl_registry *registry,
 		surface->output_global_name = name;
 		wl_output_add_listener(surface->output, &_wl_output_listener, surface);
 		wl_list_insert(&state->surfaces, &surface->link);
+
 	} else if (strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0) {
 		state->ext_session_lock_manager_v1 = wl_registry_bind(registry, name,
 				&ext_session_lock_manager_v1_interface, 1);
@@ -302,8 +375,6 @@ static const struct wl_registry_listener registry_listener = {
 	.global_remove = handle_global_remove,
 };
 
-static int sigusr_fds[2] = {-1, -1};
-
 void do_sigusr(int sig) {
 	(void)write(sigusr_fds[1], "1", 1);
 }
@@ -324,13 +395,16 @@ static cairo_surface_t *select_image(struct swaylock_state *state,
 
 static char *join_args(char **argv, int argc) {
 	assert(argc > 0);
-	int len = 0, i;
-	for (i = 0; i < argc; ++i) {
+	size_t len = 0;
+	for (int i = 0; i < argc; ++i) {
 		len += strlen(argv[i]) + 1;
 	}
 	char *res = malloc(len);
+	if (res == NULL) {
+		return NULL;
+	}
 	len = 0;
-	for (i = 0; i < argc; ++i) {
+	for (int i = 0; i < argc; ++i) {
 		strcpy(res + len, argv[i]);
 		len += strlen(argv[i]);
 		res[len++] = ' ';
@@ -342,17 +416,29 @@ static char *join_args(char **argv, int argc) {
 static void load_image(char *arg, struct swaylock_state *state) {
 	// [[<output>]:]<path>
 	struct swaylock_image *image = calloc(1, sizeof(struct swaylock_image));
+	if (image == NULL) {
+		swaylock_log(LOG_ERROR, "Failed to allocate image configuration");
+		return;
+	}
+	wl_list_init(&image->link);
+
 	char *separator = strchr(arg, ':');
 	if (separator) {
 		*separator = '\0';
 		image->output_name = separator == arg ? NULL : strdup(arg);
+		*separator = ':';
 		image->path = strdup(separator + 1);
 	} else {
-		image->output_name = NULL;
 		image->path = strdup(arg);
 	}
 
+	if ((separator != NULL && separator != arg && image->output_name == NULL) || image->path == NULL) {
+		swaylock_log(LOG_ERROR, "Failed to allocate image path");
+		goto error;
+	}
+
 	struct swaylock_image *iter_image, *temp;
+	struct swaylock_image *replaced_image = NULL;
 	wl_list_for_each_safe(iter_image, temp, &state->images, link) {
 		if (lenient_strcmp(iter_image->output_name, image->output_name) == 0) {
 			if (image->output_name) {
@@ -363,11 +449,7 @@ static void load_image(char *arg, struct swaylock_state *state) {
 				swaylock_log(LOG_DEBUG, "Replacing default image with %s",
 						image->path);
 			}
-			wl_list_remove(&iter_image->link);
-			free(iter_image->cairo_surface);
-			free(iter_image->output_name);
-			free(iter_image->path);
-			free(iter_image);
+			replaced_image = iter_image;
 			break;
 		}
 	}
@@ -377,26 +459,50 @@ static void load_image(char *arg, struct swaylock_state *state) {
 	// expansions performed
 	wordexp_t p;
 	while (strstr(image->path, "  ")) {
-		image->path = realloc(image->path, strlen(image->path) + 2);
+		char *path = realloc(image->path, strlen(image->path) + 2);
+		if (path == NULL) {
+			swaylock_log(LOG_ERROR, "Failed to expand image path");
+			goto error;
+		}
+		image->path = path;
 		char *ptr = strstr(image->path, "  ") + 1;
 		memmove(ptr + 1, ptr, strlen(ptr) + 1);
 		*ptr = '\\';
 	}
 	if (wordexp(image->path, &p, 0) == 0) {
-		free(image->path);
-		image->path = join_args(p.we_wordv, p.we_wordc);
+		bool have_words = p.we_wordc > 0;
+		char *path = NULL;
+		if (have_words) {
+			path = join_args(p.we_wordv, p.we_wordc);
+		}
 		wordfree(&p);
+		if (have_words) {
+			if (path == NULL) {
+				swaylock_log(LOG_ERROR, "Failed to expand image path");
+				goto error;
+			}
+			free(image->path);
+			image->path = path;
+		}
 	}
 
 	// Load the actual image
 	image->cairo_surface = load_background_image(image->path);
 	if (!image->cairo_surface) {
-		free(image);
-		return;
+		goto error;
 	}
+
+	if (replaced_image != NULL) {
+		destroy_image(replaced_image);
+	}
+
 	wl_list_insert(&state->images, &image->link);
 	swaylock_log(LOG_DEBUG, "Loaded image %s for output %s", image->path,
 			image->output_name ? image->output_name : "*");
+	return;
+
+error:
+	destroy_image(image);
 }
 
 static void set_default_colors(struct swaylock_colors *colors) {
@@ -1093,7 +1199,6 @@ int main(int argc, char **argv) {
 	srand(time(NULL));
 
 	enum line_mode line_mode = LM_LINE;
-	state.failed_attempts = 0;
 	state.args = (struct swaylock_args){
 		.mode = BACKGROUND_MODE_FILL,
 		.font = strdup("sans-serif"),
@@ -1113,15 +1218,20 @@ int main(int argc, char **argv) {
 		.show_failed_attempts = false,
 		.indicator_idle_visible = false,
 		.ready_fd = -1,
+
+
 	};
 	wl_list_init(&state.images);
+	wl_list_init(&state.surfaces);
 	set_default_colors(&state.args.colors);
 
 	char *config_path = NULL;
 	int result = parse_options(argc, argv, NULL, NULL, &config_path);
+	int exit_code = 0;
 	if (result != 0) {
 		free(config_path);
-		return result;
+		exit_code = result;
+		goto cleanup;
 	}
 	if (!config_path) {
 		config_path = get_config_path();
@@ -1132,8 +1242,8 @@ int main(int argc, char **argv) {
 		int config_status = load_config(config_path, &state, &line_mode);
 		free(config_path);
 		if (config_status != 0) {
-			free(state.args.font);
-			return config_status;
+			exit_code = config_status;
+			goto cleanup;
 		}
 	}
 
@@ -1141,8 +1251,8 @@ int main(int argc, char **argv) {
 		swaylock_log(LOG_DEBUG, "Parsing CLI Args");
 		int result = parse_options(argc, argv, &state, &line_mode, NULL);
 		if (result != 0) {
-			free(state.args.font);
-			return result;
+			exit_code = result;
+			goto cleanup;
 		}
 	}
 
@@ -1156,28 +1266,30 @@ int main(int argc, char **argv) {
 	state.password.buffer_len = 1024;
 	state.password.buffer = password_buffer_create(state.password.buffer_len);
 	if (!state.password.buffer) {
-		return EXIT_FAILURE;
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
 	}
 	state.password.buffer[0] = 0;
 
 	if (pipe(sigusr_fds) != 0) {
 		swaylock_log(LOG_ERROR, "Failed to pipe");
-		return EXIT_FAILURE;
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
 	}
 	if (fcntl(sigusr_fds[1], F_SETFL, O_NONBLOCK) == -1) {
 		swaylock_log(LOG_ERROR, "Failed to make pipe end nonblocking");
-		return EXIT_FAILURE;
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
 	}
 
-	wl_list_init(&state.surfaces);
 	state.xkb.context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	state.display = wl_display_connect(NULL);
 	if (!state.display) {
-		free(state.args.font);
 		swaylock_log(LOG_ERROR, "Unable to connect to the compositor. "
 				"If your compositor is running, check or set the "
 				"WAYLAND_DISPLAY environment variable.");
-		return EXIT_FAILURE;
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
 	}
 	state.eventloop = loop_create();
 
@@ -1185,36 +1297,42 @@ int main(int argc, char **argv) {
 	wl_registry_add_listener(registry, &registry_listener, &state);
 	if (wl_display_roundtrip(state.display) == -1) {
 		swaylock_log(LOG_ERROR, "wl_display_roundtrip() failed");
-		return EXIT_FAILURE;
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
 	}
 
 	if (!state.compositor) {
 		swaylock_log(LOG_ERROR, "Missing wl_compositor");
-		return 1;
+		exit_code = 1;
+		goto cleanup;
 	}
 
 	if (!state.subcompositor) {
 		swaylock_log(LOG_ERROR, "Missing wl_subcompositor");
-		return 1;
+		exit_code = 1;
+		goto cleanup;
 	}
 
 	if (!state.shm) {
 		swaylock_log(LOG_ERROR, "Missing wl_shm");
-		return 1;
+		exit_code = 1;
+		goto cleanup;
 	}
 
 	if (!state.ext_session_lock_manager_v1) {
 		swaylock_log(LOG_ERROR, "Missing ext-session-lock-v1");
-		return 1;
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
 	}
+
 
 	state.ext_session_lock_v1 = ext_session_lock_manager_v1_lock(state.ext_session_lock_manager_v1);
 	ext_session_lock_v1_add_listener(state.ext_session_lock_v1,
 		&ext_session_lock_v1_listener, &state);
 
 	if (wl_display_roundtrip(state.display) == -1) {
-		free(state.args.font);
-		return 1;
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
 	}
 
 	state.test_surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
@@ -1228,14 +1346,16 @@ int main(int argc, char **argv) {
 	while (!state.locked) {
 		if (wl_display_dispatch(state.display) < 0) {
 			swaylock_log(LOG_ERROR, "wl_display_dispatch() failed");
-			return 2;
+			exit_code = 2;
+			goto cleanup;
 		}
 	}
 
 	if (state.args.ready_fd >= 0) {
 		if (write(state.args.ready_fd, "\n", 1) != 1) {
 			swaylock_log(LOG_ERROR, "Failed to send readiness notification");
-			return 2;
+			exit_code = 2;
+			goto cleanup;
 		}
 		close(state.args.ready_fd);
 		state.args.ready_fd = -1;
@@ -1266,11 +1386,14 @@ int main(int argc, char **argv) {
 		loop_poll(state.eventloop);
 	}
 
-	ext_session_lock_v1_unlock_and_destroy(state.ext_session_lock_v1);
-	wl_display_roundtrip(state.display);
+	if (state.ext_session_lock_v1) {
+		ext_session_lock_v1_unlock_and_destroy(state.ext_session_lock_v1);
+		wl_display_roundtrip(state.display);
+	}
 
-	free(state.args.font);
-	cairo_destroy(state.test_cairo);
-	cairo_surface_destroy(state.test_surface);
-	return 0;
+	goto cleanup;
+
+cleanup:
+	destroy_state_resources(&state);
+	return exit_code;
 }

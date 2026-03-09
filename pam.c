@@ -1,4 +1,3 @@
-#define _POSIX_C_SOURCE 200809L
 #include <pwd.h>
 #include <security/pam_appl.h>
 #include <stdbool.h>
@@ -37,7 +36,7 @@ static int handle_conversation(int num_msg, const struct pam_message **msg,
 		swaylock_log(LOG_ERROR, "Allocation failed");
 		return PAM_ABORT;
 	}
-	*resp = pam_reply;
+
 	for (int i = 0; i < num_msg; ++i) {
 		switch (msg[i]->msg_style) {
 		case PAM_PROMPT_ECHO_OFF:
@@ -46,12 +45,12 @@ static int handle_conversation(int num_msg, const struct pam_message **msg,
 			 * https://github.com/systemd/systemd/blob/main/src/home/pam_systemd_home.c#L594-L599
 			 * if the password has already been rejected once, abort the conversation */
 			if (state->password == NULL) {
-				return PAM_ABORT;
+				goto error;
 			}
 			pam_reply[i].resp = strdup(state->password); // PAM clears and frees this
 			if (pam_reply[i].resp == NULL) {
 				swaylock_log(LOG_ERROR, "Allocation failed");
-				return PAM_ABORT;
+				goto error;
 			}
 			state->password = NULL;
 			break;
@@ -60,7 +59,20 @@ static int handle_conversation(int num_msg, const struct pam_message **msg,
 			break;
 		}
 	}
+
+	*resp = pam_reply;
 	return PAM_SUCCESS;
+
+error:
+	for (int i = 0; i < num_msg; ++i) {
+		if (pam_reply[i].resp != NULL) {
+			clear_buffer(pam_reply[i].resp, strlen(pam_reply[i].resp));
+			free(pam_reply[i].resp);
+		}
+	}
+	free(pam_reply);
+	*resp = NULL;
+	return PAM_ABORT;
 }
 
 static const char *get_pam_auth_error(int pam_status) {
@@ -115,7 +127,7 @@ void run_pw_backend_child(void) {
 		}
 
 		state.password = pw_buf;
-		int pam_status = pam_authenticate(auth_handle, 0);
+		pam_status = pam_authenticate(auth_handle, 0);
 		password_buffer_destroy(pw_buf, size);
 		pw_buf = NULL;
 		state.password = NULL;

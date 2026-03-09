@@ -69,6 +69,8 @@ struct swaylock_args {
 	bool daemonize;
 	int ready_fd;
 	bool indicator_idle_visible;
+
+
 };
 
 struct swaylock_password {
@@ -124,7 +126,7 @@ struct swaylock_surface {
 	int last_buffer_width, last_buffer_height;
 };
 
-// There is exactly one swaylock_image for each -i argument
+// Background images configured from the CLI or captured from screencopy
 struct swaylock_image {
 	char *path;
 	char *output_name;

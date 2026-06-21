@@ -2020,6 +2020,61 @@ void log_init(int argc, char **argv) {
 	swaylock_log_init(LOG_ERROR);
 }
 
+static int acquire_instance_lock(void) {
+	// Single-instance guard. Call after daemonize_start(): POSIX record
+	// locks are not inherited across fork().
+	//
+	// Hold a non-blocking POSIX write lock (fcntl F_SETLK) on a fixed
+	// per-user lock file for the process lifetime; the lock is released on
+	// exit, so stale locks are impossible. A second instance that finds the
+	// lock held exits immediately, before it can reach fingerprint_init() and
+	// race the first instance for the fingerprint device.
+	//
+	// The lock file lives in XDG_RUNTIME_DIR, which is already per-user and
+	// mode 0700. If it is unset we simply skip the guard: swaylock is a
+	// Wayland client and cannot reach the compositor without XDG_RUNTIME_DIR
+	// anyway, so there is nothing to lock and nothing to guard.
+	//
+	// Only a genuinely-held lock (EACCES/EAGAIN) causes an exit; any failure to
+	// *set up* the guard just warns and continues, so a guard problem can
+	// never keep the screen from locking.
+	{
+		const char *xdg = getenv("XDG_RUNTIME_DIR");
+		char lockpath[PATH_MAX];
+		if (xdg && xdg[0] && snprintf(lockpath, sizeof(lockpath),
+				"%s/swaylock.lock", xdg) < (int)sizeof(lockpath)) {
+			int lockfd = open(lockpath,
+					O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+			if (lockfd < 0) {
+				fprintf(stderr, "swaylock: cannot open lock file %s: %s. "
+						"Locking the screen WITHOUT single-instance "
+						"protection.\n", lockpath, strerror(errno));
+			} else {
+				struct flock fl = {
+					.l_type = F_WRLCK,
+					.l_whence = SEEK_SET,
+					.l_start = 0,
+					.l_len = 0,
+				};
+				if (fcntl(lockfd, F_SETLK, &fl) == 0) {
+					// Lock acquired. lockfd is deliberately left open for
+					// the lifetime of the process; the lock drops on exit.
+				} else if (errno == EACCES || errno == EAGAIN) {
+					fprintf(stderr, "swaylock: already running\n");
+					return 1;
+				} else {
+					fprintf(stderr, "swaylock: cannot lock %s: %s. Locking "
+							"the screen WITHOUT single-instance protection.\n",
+							lockpath, strerror(errno));
+					close(lockfd);
+				}
+			}
+		}
+	}
+
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	log_init(argc, argv);
 	initialize_pw_backend(argc, argv);
@@ -2177,6 +2232,10 @@ int main(int argc, char **argv) {
 
 	// Fork before running any effects, which can start OpenMP threads.
 	int daemonfd = state.args.daemonize ? daemonize_start() : -1;
+	if (acquire_instance_lock() != 0) {
+		exit_code = EXIT_FAILURE;
+		goto cleanup;
+	}
 
 	struct swaylock_surface *surface;
 	// Once the session is locked, desktop screenshots cannot be obtained.

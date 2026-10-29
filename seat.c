@@ -94,7 +94,11 @@ static void keyboard_key(void *data, struct wl_keyboard *wl_keyboard,
 
 	stop_repeat(seat);
 
-	if (key_state == WL_KEYBOARD_KEY_STATE_PRESSED && seat->repeat_period_ms > 0) {
+	// Submission keys must not enqueue another authentication via autorepeat.
+	bool submit = sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
+		(state->xkb.control && (sym == XKB_KEY_m || sym == XKB_KEY_d || sym == XKB_KEY_j));
+	if (state->run_display && key_state == WL_KEYBOARD_KEY_STATE_PRESSED &&
+			seat->repeat_period_ms > 0 && !submit) {
 		seat->repeat_sym = sym;
 		seat->repeat_codepoint = codepoint;
 		seat->repeat_timer = loop_add_timer(
@@ -146,6 +150,7 @@ static const struct wl_keyboard_listener keyboard_listener = {
 	.modifiers = keyboard_modifiers,
 	.repeat_info = keyboard_repeat_info,
 };
+
 
 static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
 		uint32_t serial, struct wl_surface *surface,
@@ -212,6 +217,7 @@ static void seat_handle_capabilities(void *data, struct wl_seat *wl_seat,
 		seat->pointer = NULL;
 	}
 	if (seat->keyboard) {
+		stop_repeat(seat);
 		wl_keyboard_release(seat->keyboard);
 		seat->keyboard = NULL;
 	}
@@ -223,6 +229,7 @@ static void seat_handle_capabilities(void *data, struct wl_seat *wl_seat,
 		seat->keyboard = wl_seat_get_keyboard(wl_seat);
 		wl_keyboard_add_listener(seat->keyboard, &keyboard_listener, seat);
 	}
+
 }
 
 static void seat_handle_name(void *data, struct wl_seat *wl_seat,

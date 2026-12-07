@@ -50,7 +50,6 @@ static void surface_frame_handle_done(void *data, struct wl_callback *callback,
 
 	if (!fade_is_complete(&surface->fade)) {
 		fade_update(&surface->fade, time);
-		surface->dirty = true;
 	}
 	render(surface);
 }
@@ -73,6 +72,60 @@ static void timetext(struct swaylock_surface *surface, char **tstr, char **dstr)
 		strftime(dbuf, sizeof(dbuf), surface->state->args.datestr, tm) ? dbuf : NULL;
 }
 
+static void paint_target(struct swaylock_surface *surface, cairo_t *cairo,
+		int width, int height) {
+	struct swaylock_args *args = &surface->state->args;
+	cairo_save(cairo);
+	cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_u32(cairo, args->colors.background);
+	cairo_paint(cairo);
+	if (surface->image && args->mode != BACKGROUND_MODE_SOLID_COLOR) {
+		cairo_surface_t *image = scale_background_image(surface->image,
+			args->mode, width, height);
+		if (image) {
+			cairo_set_operator(cairo, CAIRO_OPERATOR_OVER);
+			render_background_image(cairo, image, 1);
+			cairo_surface_destroy(image);
+		}
+	}
+	cairo_restore(cairo);
+}
+
+static void paint_screenshot(struct swaylock_surface *surface, cairo_t *cairo,
+		int width, int height) {
+	cairo_surface_t *image = surface->screencopy.original_image;
+	cairo_save(cairo);
+	cairo_scale(cairo, (double)width / cairo_image_surface_get_width(image),
+		(double)height / cairo_image_surface_get_height(image));
+	cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_surface(cairo, image, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cairo), CAIRO_FILTER_BILINEAR);
+	cairo_pattern_set_extend(cairo_get_source(cairo), CAIRO_EXTEND_PAD);
+	cairo_paint(cairo);
+	cairo_restore(cairo);
+}
+
+static bool cache_fade_target(struct swaylock_surface *surface, int width, int height) {
+	if (surface->fade_target) {
+		if (cairo_image_surface_get_width(surface->fade_target) == width &&
+				cairo_image_surface_get_height(surface->fade_target) == height) {
+			return true;
+		}
+		cairo_surface_destroy(surface->fade_target);
+	}
+	cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+	cairo_t *cairo = cairo_create(image);
+	paint_target(surface, cairo, width, height);
+	bool ok = cairo_status(cairo) == CAIRO_STATUS_SUCCESS;
+	cairo_destroy(cairo);
+	if (!ok) {
+		cairo_surface_destroy(image);
+		image = NULL;
+	}
+	surface->fade_target = image;
+	return ok;
+}
+
 void render(struct swaylock_surface *surface) {
 	struct swaylock_state *state = surface->state;
 
@@ -82,80 +135,60 @@ void render(struct swaylock_surface *surface) {
 		return; // not yet configured
 	}
 
-	if (!surface->dirty || (surface->frame && !surface->needs_ack)) {
+	if ((!surface->dirty && !surface->fade.target_time && !surface->needs_ack) ||
+			(surface->frame && !surface->needs_ack)) {
 		// Nothing to do or frame already pending
 		return;
 	}
 
-	bool need_destroy = false;
-	struct pool_buffer buffer;
-
+	struct pool_buffer temporary = {0};
 	bool resized = buffer_width != surface->last_buffer_width ||
 		buffer_height != surface->last_buffer_height;
-	if (resized) {
-		if (surface->scaled_image) {
-			cairo_surface_destroy(surface->scaled_image);
-			surface->scaled_image = NULL;
-		}
-		if (surface->screencopy.scaled_image) {
-			cairo_surface_destroy(surface->screencopy.scaled_image);
-			surface->screencopy.scaled_image = NULL;
-		}
-	}
+	bool fading = !fade_is_complete(&surface->fade);
 	if (resized || surface->needs_ack || surface->fade.target_time) {
-		if (!create_buffer(state->shm, &buffer, buffer_width, buffer_height,
-				WL_SHM_FORMAT_ARGB8888)) {
-			swaylock_log(LOG_ERROR,
-				"Failed to create new buffer for frame background.");
+		struct pool_buffer *buffer = NULL;
+		if (fading) {
+			buffer = get_next_buffer(state->shm, surface->fade_buffers,
+				buffer_width, buffer_height);
+		}
+		if (!buffer) {
+			buffer = create_buffer(state->shm, &temporary, buffer_width, buffer_height,
+				WL_SHM_FORMAT_ARGB8888);
+		}
+		if (!buffer) {
+			swaylock_log(LOG_ERROR, "Failed to create new buffer for frame background.");
 			return;
 		}
 
-		cairo_t *cairo = buffer.cairo;
-		cairo_set_antialias(cairo, CAIRO_ANTIALIAS_BEST);
-
-		cairo_save(cairo);
-		bool fading = !fade_is_complete(&surface->fade);
+		cairo_t *cairo = buffer->cairo;
 		if (fading) {
-			if (!surface->screencopy.scaled_image) {
-				surface->screencopy.scaled_image = scale_background_image(
-					surface->screencopy.original_image, BACKGROUND_MODE_STRETCH,
-					buffer_width, buffer_height);
+			paint_screenshot(surface, cairo, buffer_width, buffer_height);
+			// Blend the fully composited background rather than repainting it each frame.
+			if (surface->fade.alpha > 0 &&
+					cache_fade_target(surface, buffer_width, buffer_height)) {
+				render_background_image(cairo, surface->fade_target, surface->fade.alpha);
 			}
-			render_background_image(cairo, surface->screencopy.scaled_image, 1);
-			// Crossfade the finished background, not its color and image separately.
-			cairo_push_group(cairo);
-		}
-		cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
-		cairo_set_source_u32(cairo, state->args.colors.background);
-		cairo_paint(cairo);
-		cairo_set_operator(cairo, CAIRO_OPERATOR_OVER);
-		if (surface->image && state->args.mode != BACKGROUND_MODE_SOLID_COLOR) {
-			if (!surface->scaled_image) {
-				surface->scaled_image = scale_background_image(surface->image,
-					state->args.mode, buffer_width, buffer_height);
-			}
-			render_background_image(cairo, surface->scaled_image, 1);
-		}
-		if (fading) {
-			cairo_pop_group_to_source(cairo);
-			cairo_paint_with_alpha(cairo, surface->fade.alpha);
+		} else if (surface->fade.target_time &&
+				cache_fade_target(surface, buffer_width, buffer_height)) {
+			cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
+			render_background_image(cairo, surface->fade_target, 1);
+		} else {
+			paint_target(surface, cairo, buffer_width, buffer_height);
 		}
 		if (!fading && surface->fade.target_time) {
 			surface->fade.target_time = 0;
-			if (surface->screencopy.scaled_image) {
-				cairo_surface_destroy(surface->screencopy.scaled_image);
-				surface->screencopy.scaled_image = NULL;
+			if (surface->fade_target) {
+				cairo_surface_destroy(surface->fade_target);
+				surface->fade_target = NULL;
 			}
 			cairo_surface_destroy(surface->screencopy.original_image);
 			surface->screencopy.original_image = NULL;
+			destroy_buffer(&surface->fade_buffers[0]);
+			destroy_buffer(&surface->fade_buffers[1]);
 		}
-		cairo_restore(cairo);
-		cairo_identity_matrix(cairo);
 
-		wl_surface_attach(surface->surface, buffer.buffer, 0, 0);
+		wl_surface_attach(surface->surface, buffer->buffer, 0, 0);
 		wl_surface_damage_buffer(surface->surface, 0, 0, INT32_MAX, INT32_MAX);
-		need_destroy = true;
-
 		surface->last_buffer_width = buffer_width;
 		surface->last_buffer_height = buffer_height;
 	}
@@ -163,8 +196,10 @@ void render(struct swaylock_surface *surface) {
 	// It is possible for the surface scale to change even if the wl_buffer size hasn't
 	wl_surface_set_buffer_scale(surface->surface, surface->scale);
 
-	render_frame(surface);
-	surface->dirty = false;
+	// Background animation alone doesn't change the indicator.
+	if (surface->dirty || resized) {
+		surface->dirty = !render_frame(surface);
+	}
 	if (surface->needs_ack) {
 		ext_session_lock_surface_v1_ack_configure(surface->ext_session_lock_surface_v1,
 			surface->configure_serial);
@@ -176,9 +211,7 @@ void render(struct swaylock_surface *surface) {
 	}
 	wl_surface_commit(surface->surface);
 
-	if (need_destroy) {
-		destroy_buffer(&buffer);
-	}
+	destroy_buffer(&temporary);
 }
 
 static void configure_font_drawing(cairo_t *cairo, struct swaylock_state *state,

@@ -132,14 +132,13 @@ struct swaylock_state {
 
 struct swaylock_surface {
 	cairo_surface_t *image;
-	cairo_surface_t *scaled_image;
+	cairo_surface_t *fade_target;
 	struct {
 		uint32_t format, width, height, stride;
 		enum wl_output_transform transform;
 		void *data;
 		struct wl_buffer *buffer;
 		cairo_surface_t *original_image;
-		cairo_surface_t *scaled_image;
 		struct swaylock_image *image;
 	} screencopy;
 	struct swaylock_state *state;
@@ -151,6 +150,7 @@ struct swaylock_surface {
 	struct zwlr_screencopy_frame_v1 *screencopy_frame;
 	struct ext_session_lock_surface_v1 *ext_session_lock_surface_v1;
 	struct pool_buffer indicator_buffers[2];
+	struct pool_buffer fade_buffers[2];
 	bool output_ready;
 	bool created;
 	bool dirty;

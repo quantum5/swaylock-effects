@@ -310,12 +310,11 @@ static void destroy_surface(struct swaylock_surface *surface) {
 	if (surface->surface != NULL) {
 		wl_surface_destroy(surface->surface);
 	}
-	if (surface->scaled_image != NULL) {
-		cairo_surface_destroy(surface->scaled_image);
+	if (surface->fade_target != NULL) {
+		cairo_surface_destroy(surface->fade_target);
 	}
-	if (surface->screencopy.scaled_image != NULL) {
-		cairo_surface_destroy(surface->screencopy.scaled_image);
-	}
+	destroy_buffer(&surface->fade_buffers[0]);
+	destroy_buffer(&surface->fade_buffers[1]);
 	if (surface->screencopy.original_image != NULL) {
 		cairo_surface_destroy(surface->screencopy.original_image);
 	}

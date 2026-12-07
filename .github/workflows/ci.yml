@@ -12,6 +12,30 @@ on:
       - '**.xml'
 
 jobs:
+  build-debian:
+    name: Build on Debian 13
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates fprintd git gcc meson ninja-build pkgconf scdoc \
+            libc6-dev libcairo2-dev libdbus-1-dev libgdk-pixbuf-2.0-dev \
+            libglib2.0-dev libpam0g-dev libwayland-dev libxkbcommon-dev \
+            wayland-protocols
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          meson setup output -Dpam=enabled -Dgdk-pixbuf=enabled \
+            -Dman-pages=enabled -Dfingerprint=enabled
+          meson compile -C output --verbose
+
   build-fedora:
     name: Build on Fedora
     runs-on: ubuntu-latest

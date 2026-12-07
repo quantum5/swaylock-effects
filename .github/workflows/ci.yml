@@ -36,6 +36,53 @@ jobs:
             -Dman-pages=enabled -Dfingerprint=enabled
           meson compile -C output --verbose
 
+  build-ubuntu:
+    name: Build on Ubuntu 24.04
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates fprintd git gcc meson ninja-build pkgconf scdoc \
+            libc6-dev libcairo2-dev libdbus-1-dev libgdk-pixbuf-2.0-dev \
+            libglib2.0-dev libpam0g-dev libwayland-dev libxkbcommon-dev \
+            wayland-protocols
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          meson setup output -Dpam=enabled -Dgdk-pixbuf=enabled \
+            -Dman-pages=enabled -Dfingerprint=enabled
+          meson compile -C output --verbose
+
+  build-arch:
+    name: Build on Arch Linux
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm --needed \
+            fprintd git gcc meson ninja pkgconf scdoc \
+            cairo dbus gdk-pixbuf2 glib2-devel pam wayland wayland-protocols libxkbcommon
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          meson setup output -Dpam=enabled -Dgdk-pixbuf=enabled \
+            -Dman-pages=enabled -Dfingerprint=enabled
+          meson compile -C output --verbose
+
   build-fedora:
     name: Build on Fedora
     runs-on: ubuntu-latest

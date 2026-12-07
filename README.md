@@ -5,19 +5,29 @@ which adds built-in screenshots and image manipulation effects like blurring.
 It's inspired by [i3lock-color](https://github.com/PandorasFox/i3lock-color),
 although the feature sets aren't perfectly overlapping.
 
-This repository ([hboetes/swaylock-effects](https://github.com/hboetes/swaylock-effects))
-is a fork of [mortie/swaylock-effects](https://github.com/mortie/swaylock-effects),
-via [jirutka/swaylock-effects](https://github.com/jirutka/swaylock-effects),
-both of which are now unmaintained.
+## Fork lineage
 
-This branch is based on swaylock v1.8.6 and requires the `ext-session-lock-v1`
-Wayland protocol. `--screenshots` and `--fade-in` additionally require
+Martin Dørum started [mortie/swaylock-effects](https://github.com/mortie/swaylock-effects)
+as a fork of [swaywm/swaylock](https://github.com/swaywm/swaylock). Jakub Jirutka
+continued it in [jirutka/swaylock-effects](https://github.com/jirutka/swaylock-effects),
+and Han Boetes built on that work in
+[hboetes/swaylock-effects](https://github.com/hboetes/swaylock-effects).
+This branch of [quantum5/swaylock-effects](https://github.com/quantum5/swaylock-effects)
+takes the accumulated changes from `hboetes/master` and rebases them onto
+vanilla [swaylock v1.8.6](https://github.com/swaywm/swaylock/releases/tag/v1.8.6).
+The rebased history preserves original authorship and links to the original pull
+requests where available. See [LICENSE](LICENSE) and the source-file notices for
+attribution.
+
+This branch requires `ext-session-lock-v1`; the old layer-shell/input-inhibitor
+fallback is not supported. `--screenshots` and `--fade-in` also require
 `wlr-screencopy-unstable-v1`. See [swaylock(1)](swaylock.1.scd) for usage.
 
-## Security fixes in this fork
+## Security and reliability fixes
 
-The following bugs were found and fixed during a code audit of the inherited
-codebase:
+This branch retains the hardening from Han Boetes's fork, including fixes from
+[the regression-fix PR](https://github.com/hboetes/swaylock-effects/pull/1) and
+[the memory-hardening PR](https://github.com/hboetes/swaylock-effects/pull/2):
 
 - **`pam.c`: shadowed `pam_status` variable** — the inner loop redeclared
   `pam_status`, shadowing the outer variable. As a result, `pam_end()` and the
@@ -39,7 +49,7 @@ codebase:
   potentially causing high CPU load.
 
 
-![Screenshot](https://raw.githubusercontent.com/hboetes/swaylock-effects/master/screenshot.png)
+![Screenshot](screenshot.png)
 
 ## Example Command
 
@@ -81,7 +91,9 @@ The main new features compared to upstream swaylock are:
       during the grace period. Use `--grace-no-mouse` to not unlock as a response
       to a mouse event, and `--grace-no-touch` to not unlock as a response to
       a touch event.
-* `--fade-in <seconds>` to make the lock screen fade in.
+* `--fade-in <seconds>` to make the lock screen fade in. Fade-in is disabled
+  with `--ready-fd` so the transition does not redisplay the previous desktop
+  after the readiness notification.
 * `--indicator-image <path>` to display an image inside the indicator.
 * `--text-clear <string>`, `--text-caps-lock <string>`, `--text-ver <string>`,
   and `--text-wrong <string>` to change the texts displayed inside the indicator.

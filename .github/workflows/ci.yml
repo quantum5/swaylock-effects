@@ -12,13 +12,27 @@ on:
       - '**.xml'
 
 jobs:
-  build-debian:
-    name: Build on Debian 13
+  build-linux:
+    name: Build on ${{ matrix.distro }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: Debian 13
+            image: debian:trixie
+            package_manager: apt
+          - distro: Ubuntu 24.04
+            image: ubuntu:24.04
+            package_manager: apt
+          - distro: Arch Linux
+            image: archlinux:latest
+            package_manager: pacman
     container:
-      image: debian:trixie
+      image: ${{ matrix.image }}
     steps:
-      - name: Install dependencies
+      - name: Install Debian and Ubuntu dependencies
+        if: matrix.package_manager == 'apt'
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -26,6 +40,15 @@ jobs:
             libc6-dev libcairo2-dev libdbus-1-dev libgdk-pixbuf-2.0-dev \
             libglib2.0-dev libpam0g-dev libwayland-dev libxkbcommon-dev \
             wayland-protocols
+
+      - name: Install Arch dependencies
+        if: matrix.package_manager == 'pacman'
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm --needed \
+            fprintd git gcc meson ninja pkgconf scdoc \
+            cairo dbus gdk-pixbuf2 glib2-devel pam wayland wayland-protocols libxkbcommon
 
       - name: Checkout repository
         uses: actions/checkout@v4
